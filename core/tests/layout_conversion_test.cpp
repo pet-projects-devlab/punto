@@ -80,3 +80,18 @@ TEST_CASE("Empty text stays empty") {
     CHECK(convert("", Layout::Us).empty());
     CHECK(convert("", Layout::Ru).empty());
 }
+
+TEST_CASE("Invalid byte in the middle is kept") {
+    CHECK(convert(std::string{"gh\xFF" "bdtn"}, Layout::Us) == std::string{"пр\xFF" "ивет"});
+}
+
+TEST_CASE("Truncated sequence at the end is kept") {
+    CHECK(convert(std::string{"g\xD0"}, Layout::Us) == std::string{"п\xD0"});
+}
+
+TEST_CASE("Overlong and surrogate sequences are kept") {
+    const std::string overlong{"\xC0\xAF"};
+    const std::string surrogate{"\xED\xA0\x80"};
+    CHECK(convert(overlong, Layout::Us) == overlong);
+    CHECK(convert(surrogate, Layout::Us) == surrogate);
+}
