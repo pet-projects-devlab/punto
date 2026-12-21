@@ -2,17 +2,46 @@
 
 #include <fcitx-config/iniparser.h>
 #include <fcitx/addonmanager.h>
+#include <fcitx/inputcontext.h>
+
+#include <optional>
+#include <string>
 
 namespace punto::fcitx5 {
 
 namespace {
 
 constexpr const char* kConfigFile = "conf/punto.conf";
+constexpr const char* kUs = "keyboard-us";
+constexpr const char* kRu = "keyboard-ru";
+
+std::optional<Layout> layout_of(const std::string& inputMethod) {
+    if (inputMethod == kUs) {
+        return Layout::Us;
+    }
+    if (inputMethod == kRu) {
+        return Layout::Ru;
+    }
+    return std::nullopt;
+}
+
+KeyInput key_input(const fcitx::Key& key) {
+    const auto states = key.states();
+    return KeyInput{static_cast<std::uint32_t>(key.sym()), states.test(fcitx::KeyState::Ctrl),
+                    states.test(fcitx::KeyState::Alt), states.test(fcitx::KeyState::Super),
+                    fcitx::Key::keySymToUTF8(key.sym())};
+}
 
 }  // namespace
 
 PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
     reloadConfig();
+    watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
+        [this](fcitx::Event& event) { onKeyBeforeInputMethod(static_cast<fcitx::KeyEvent&>(event)); }));
+    watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PostInputMethod,
+        [this](fcitx::Event& event) { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); }));
 }
 
 void PuntoAddon::setConfig(const fcitx::RawConfig& config) {
@@ -22,6 +51,39 @@ void PuntoAddon::setConfig(const fcitx::RawConfig& config) {
 
 void PuntoAddon::reloadConfig() {
     fcitx::readAsIni(config_, kConfigFile);
+}
+
+void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
+    if (converting_ || event.isRelease() || !event.key().checkKeyList(*config_.convertKeys)) {
+        return;
+    }
+    event.filterAndAccept();
+    convert(event.inputContext());
+}
+
+void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
+    if (converting_ || event.isRelease() || event.filtered()) {
+        return;
+    }
+    session_.key(key_input(event.key()));
+}
+
+void PuntoAddon::convert(fcitx::InputContext* ic) {
+    const auto current = layout_of(instance_->inputMethod(ic));
+    if (!current) {
+        return;
+    }
+    const auto command = session_.convert(*current);
+    converting_ = true;
+    for (std::size_t i = 0; i < command.erase; ++i) {
+        ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), false);
+        ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), true);
+    }
+    if (!command.insert.empty()) {
+        ic->commitString(command.insert);
+    }
+    instance_->setCurrentInputMethod(ic, command.switch_to == Layout::Us ? kUs : kRu, false);
+    converting_ = false;
 }
 
 fcitx::AddonInstance* PuntoAddonFactory::create(fcitx::AddonManager* manager) {

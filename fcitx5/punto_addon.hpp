@@ -1,12 +1,19 @@
 #pragma once
 
+#include <punto/session.hpp>
+
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/option.h>
 #include <fcitx-config/rawconfig.h>
+#include <fcitx-utils/handlertable.h>
 #include <fcitx-utils/key.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
+#include <fcitx/event.h>
 #include <fcitx/instance.h>
+
+#include <memory>
+#include <vector>
 
 namespace punto::fcitx5 {
 
@@ -29,8 +36,17 @@ public:
     void reloadConfig() override;
 
 private:
+    void onKeyBeforeInputMethod(fcitx::KeyEvent& event);
+    void onKeyAfterInputMethod(fcitx::KeyEvent& event);
+    void convert(fcitx::InputContext* ic);
+
     fcitx::Instance* instance_;
     PuntoConfig config_;
+    // One session for the focused field: it is reset on every focus change.
+    Session session_;
+    // Set while the addon executes a conversion command, so its own events do not reach the session.
+    bool converting_ = false;
+    std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> watchers_;
 };
 
 class PuntoAddonFactory : public fcitx::AddonFactory {

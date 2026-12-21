@@ -23,6 +23,24 @@
 
 namespace {
 
+// A key as a real frontend sends it: keysym plus the X11 keycode (evdev code + 8). Fcitx5 translates
+// keys through the layout of the active input method by keycode, so a key without one becomes NoSymbol
+// as soon as `keyboard-ru` is active.
+fcitx::Key key_with_code(fcitx::KeySym sym) {
+    static const std::string letters = "qwertyuiopasdfghjklzxcvbnm";
+    static const int codes[] = {24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 38, 39, 40,
+                                41, 42, 43, 44, 45, 46, 52, 53, 54, 55, 56, 57, 58};
+    int code = 0;
+    if (sym == FcitxKey_Pause) {
+        code = 127;
+    } else if (sym == FcitxKey_F12) {
+        code = 96;
+    } else if (const auto pos = letters.find(static_cast<char>(sym)); pos != std::string::npos) {
+        code = codes[pos];
+    }
+    return fcitx::Key(sym, fcitx::KeyStates(), code);
+}
+
 // One focused input field of the test frontend inside a running Instance.
 class Field {
 public:
@@ -56,7 +74,7 @@ public:
     // Presses the keys of `ascii` (Latin keysyms equal their ASCII codes).
     void type(std::string_view ascii) {
         for (const char c : ascii) {
-            press(fcitx::Key(static_cast<fcitx::KeySym>(c)));
+            press(key_with_code(static_cast<fcitx::KeySym>(c)));
         }
     }
 
@@ -107,7 +125,7 @@ void run(const std::function<void(fcitx::Instance&, Field&)>& body) {
     instance.exec();
 }
 
-const fcitx::Key kPause{FcitxKey_Pause};
+const fcitx::Key kPause = key_with_code(FcitxKey_Pause);
 
 std::vector<std::string> backspaces_then(std::size_t count, const std::string& commit) {
     std::vector<std::string> events(count, "forward BackSpace");
