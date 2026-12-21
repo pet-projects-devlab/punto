@@ -9,14 +9,18 @@ namespace punto {
 
 namespace {
 
-// Maps a code point of the US column to the Russian character on the same key and level.
-char32_t from_us(char32_t c) noexcept {
+// Maps a code point of the source layout's column to the character on the same key and level of
+// the other layout; any other code point is returned unchanged.
+char32_t map_key(char32_t c, Layout source) noexcept {
     for (const auto& key : detail::key_table) {
-        if (key.us_plain == c) {
-            return key.ru_plain;
+        const bool from_us = source == Layout::Us;
+        const char32_t plain = from_us ? key.us_plain : key.ru_plain;
+        const char32_t shift = from_us ? key.us_shift : key.ru_shift;
+        if (plain == c) {
+            return from_us ? key.ru_plain : key.us_plain;
         }
-        if (key.us_shift == c) {
-            return key.ru_shift;
+        if (shift == c) {
+            return from_us ? key.ru_shift : key.us_shift;
         }
     }
     return c;
@@ -29,15 +33,12 @@ Layout other(Layout layout) noexcept {
 }
 
 std::string convert(std::string_view utf8, Layout source) {
-    if (source == Layout::Ru) {
-        throw std::logic_error("not implemented");
-    }
     std::string out;
     out.reserve(utf8.size() * 2);
     for (std::size_t pos = 0; pos < utf8.size();) {
         const auto d = detail::decode(utf8, pos);
         if (d.valid) {
-            detail::encode(from_us(d.code_point), out);
+            detail::encode(map_key(d.code_point, source), out);
         } else {
             out.push_back(utf8[pos]);
         }
