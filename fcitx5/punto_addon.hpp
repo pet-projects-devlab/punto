@@ -15,7 +15,8 @@ FCITX_CONFIGURATION(PuntoConfig,
                                                      "ConvertKeys",
                                                      "Convert last word",
                                                      {fcitx::Key(FcitxKey_Pause)},
-                                                     fcitx::KeyListConstrain()};);
+                                                     fcitx::KeyListConstrain(
+                                                         {fcitx::KeyConstrainFlag::AllowModifierLess})};);
 
 // The Punto module: converts the last typed word on the conversion hotkey and switches between the
 // input methods `keyboard-us` and `keyboard-ru`.
