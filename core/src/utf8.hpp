@@ -6,8 +6,9 @@
 
 namespace punto::detail {
 
-// Result of decoding one UTF-8 sequence. When `valid` is false, `length` is 1 and the byte at the
-// decoding position must be copied unchanged.
+// Result of decoding one UTF-8 sequence (strict: no overlong forms, surrogates or values above
+// U+10FFFF).
+// When `valid` is false, `length` is 1 and the byte at the decoding position must be copied unchanged.
 struct Decoded {
     char32_t code_point;
     std::size_t length;
