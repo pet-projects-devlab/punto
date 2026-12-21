@@ -1,6 +1,5 @@
 #include <punto/session.hpp>
 
-#include <stdexcept>
 #include <utility>
 
 namespace punto {
@@ -33,14 +32,18 @@ void Session::key(const KeyInput& input) {
     }
 }
 
-void Session::commit(std::string_view /*utf8*/) {}
+void Session::commit(std::string_view utf8) {
+    word_.type(utf8);
+}
 
-void Session::reset() {}
+void Session::reset() {
+    word_.reset();
+}
 
 Command Session::convert(Layout current) {
     auto replacement = word_.convert(current);
     if (!replacement) {
-        throw std::logic_error("not implemented");
+        return Command{0, std::string{}, other(current)};
     }
     return Command{replacement->erase, std::move(replacement->insert), other(current)};
 }
