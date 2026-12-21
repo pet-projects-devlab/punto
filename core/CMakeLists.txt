@@ -1,4 +1,5 @@
 add_library(punto_core STATIC
+    src/last_word.cpp
     src/layout.cpp
     src/utf8.cpp
 )

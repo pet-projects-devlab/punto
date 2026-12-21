@@ -4,6 +4,7 @@ include(Catch)
 add_executable(punto_core_tests
     layout_conversion_test.cpp
     guess_source_test.cpp
+    last_word_test.cpp
 )
 target_link_libraries(punto_core_tests PRIVATE punto::core Catch2::Catch2WithMain)
 
