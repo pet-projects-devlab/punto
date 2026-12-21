@@ -83,3 +83,43 @@ TEST_CASE("Enter key starts over") {
     CHECK(command.insert == "как");
     CHECK(command.switch_to == Layout::Ru);
 }
+
+TEST_CASE("Committed text is typed") {
+    Session session;
+    session.commit("ghbdtn");
+    const auto command = session.convert(Layout::Us);
+    CHECK(command.erase == 6);
+    CHECK(command.insert == "привет");
+    CHECK(command.switch_to == Layout::Ru);
+}
+
+TEST_CASE("Field reset starts over") {
+    Session session;
+    press_text(session, "ghbdtn");
+    session.reset();
+    const auto command = session.convert(Layout::Us);
+    CHECK(command.erase == 0);
+    CHECK(command.insert.empty());
+    CHECK(command.switch_to == Layout::Ru);
+}
+
+TEST_CASE("Conversion from Russian switches to US") {
+    Session session;
+    session.key(KeyInput{0x06D2, false, false, false, "р"});  // Cyrillic_er
+    session.key(KeyInput{0x06D5, false, false, false, "у"});  // Cyrillic_u
+    session.key(KeyInput{0x06C4, false, false, false, "д"});  // Cyrillic_de
+    session.key(KeyInput{0x06C4, false, false, false, "д"});  // Cyrillic_de
+    session.key(KeyInput{0x06DD, false, false, false, "щ"});  // Cyrillic_shcha
+    const auto command = session.convert(Layout::Ru);
+    CHECK(command.erase == 5);
+    CHECK(command.insert == "hello");
+    CHECK(command.switch_to == Layout::Us);
+}
+
+TEST_CASE("Nothing typed only switches the layout") {
+    Session session;
+    const auto command = session.convert(Layout::Us);
+    CHECK(command.erase == 0);
+    CHECK(command.insert.empty());
+    CHECK(command.switch_to == Layout::Ru);
+}
