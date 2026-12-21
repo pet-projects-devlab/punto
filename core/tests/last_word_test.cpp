@@ -89,3 +89,36 @@ TEST_CASE("Typing after a conversion continues the word") {
     CHECK(result->erase == 8);
     CHECK(result->insert == "ghbdtn,s");
 }
+
+TEST_CASE("Backspace removes a trailing space first") {
+    LastWord tracker;
+    tracker.type("ghbdtn ");
+    tracker.backspace();
+    const auto result = tracker.convert(Layout::Us);
+    REQUIRE(result);
+    CHECK(result->erase == 6);
+    CHECK(result->insert == "привет");
+}
+
+TEST_CASE("Backspace removes the last character of the word") {
+    LastWord tracker;
+    tracker.type("руддщщ");
+    tracker.backspace();
+    const auto result = tracker.convert(Layout::Ru);
+    REQUIRE(result);
+    CHECK(result->erase == 5);
+    CHECK(result->insert == "hello");
+}
+
+TEST_CASE("Backspace past the start empties the word") {
+    LastWord tracker;
+    tracker.type("ab");
+    tracker.backspace();
+    tracker.backspace();
+    tracker.backspace();
+    tracker.type("gh");
+    const auto result = tracker.convert(Layout::Us);
+    REQUIRE(result);
+    CHECK(result->erase == 2);
+    CHECK(result->insert == "пр");
+}
