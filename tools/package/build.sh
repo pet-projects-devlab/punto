@@ -106,18 +106,21 @@ configure_target() {
             image=registry.fedoraproject.org/fedora:45
             pkg_glob="$PKGNAME-$version-*.x86_64.rpm"
             license_path=/usr/share/licenses/$PKGNAME/LICENSE
+            # Cisco's openh264 repository is a third-party server (it answered 403 on 2026-12-21);
+            # Fedora's own noopenh264 satisfies the same dependency.
+            local dnf='dnf -y --disablerepo=fedora-cisco-openh264'
             build_script='
-                dnf -y install rpm-build
+                '"$dnf"' install rpm-build
                 spec="$SRC/packaging/rpm/'"$PKGNAME"'.spec"
                 mapfile -t deps < <(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
-                dnf -y install "${deps[@]}"
+                '"$dnf"' install "${deps[@]}"
                 mkdir -p ~/rpmbuild/SOURCES
                 cp /work/'"$PKGNAME"'-$V.tar.gz ~/rpmbuild/SOURCES/
                 rpmbuild -bb --define "punto_version $V" "$spec"
                 cp ~/rpmbuild/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'
-            prepare='dnf -y makecache'
-            install_pkg='dnf -y install "$PKG"'
-            remove_pkg='dnf -y remove '"$PKGNAME"
+            prepare="$dnf makecache"
+            install_pkg="$dnf"' install "$PKG"'
+            remove_pkg="$dnf remove $PKGNAME"
             is_installed='rpm -q "$1"'
             list_files='rpm -ql '"$PKGNAME"
             pkg_version='rpm -q --qf "%{VERSION} %{RELEASE}\n" '"$PKGNAME"
