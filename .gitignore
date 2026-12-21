@@ -1,0 +1,6 @@
+# build directories
+build/
+build-*/
+
+# package files of tools/package/build.sh
+dist/
