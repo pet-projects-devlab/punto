@@ -1,5 +1,6 @@
 add_library(punto_core STATIC
     src/layout.cpp
+    src/utf8.cpp
 )
 add_library(punto::core ALIAS punto_core)
 
