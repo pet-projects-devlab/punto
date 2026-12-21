@@ -125,6 +125,29 @@ configure_target() {
             list_files='rpm -ql '"$PKGNAME"
             pkg_version='rpm -q --qf "%{VERSION} %{RELEASE}\n" '"$PKGNAME"
             ;;
+        opensuse)
+            image=registry.opensuse.org/opensuse/tumbleweed:latest
+            pkg_glob="$PKGNAME-$version-*.x86_64.rpm"
+            license_path=/usr/share/licenses/$PKGNAME/LICENSE
+            local zypper='zypper --non-interactive'
+            build_script='
+                '"$zypper"' refresh
+                '"$zypper"' install --no-recommends rpm-build
+                spec="$SRC/packaging/rpm/'"$PKGNAME"'.spec"
+                mapfile -t deps < <(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                '"$zypper"' install --no-recommends "${deps[@]// /}"
+                topdir=$(rpm -E %_topdir)
+                mkdir -p "$topdir/SOURCES"
+                cp /work/'"$PKGNAME"'-$V.tar.gz "$topdir/SOURCES/"
+                rpmbuild -bb --define "punto_version $V" "$spec"
+                cp "$topdir"/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'
+            prepare="$zypper refresh"
+            install_pkg="$zypper"' install --allow-unsigned-rpm "$PKG"'
+            remove_pkg="$zypper remove $PKGNAME"
+            is_installed='rpm -q "$1"'
+            list_files='rpm -ql '"$PKGNAME"
+            pkg_version='rpm -q --qf "%{VERSION} %{RELEASE}\n" '"$PKGNAME"
+            ;;
         *)
             echo "Target $1: not implemented" >&2
             return 1
