@@ -3,7 +3,7 @@
 #include "key_table.hpp"
 #include "utf8.hpp"
 
-#include <stdexcept>
+#include <cstddef>
 
 namespace punto {
 
@@ -47,8 +47,30 @@ std::string convert(std::string_view utf8, Layout source) {
     return out;
 }
 
-std::optional<Layout> guess_source(std::string_view /*utf8*/) {
-    throw std::logic_error("not implemented");
+std::optional<Layout> guess_source(std::string_view utf8) {
+    std::size_t latin = 0;
+    std::size_t russian = 0;
+    for (std::size_t pos = 0; pos < utf8.size();) {
+        const auto d = detail::decode(utf8, pos);
+        pos += d.length;
+        if (!d.valid) {
+            continue;
+        }
+        const char32_t c = d.code_point;
+        if ((c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z')) {
+            ++latin;
+        } else if ((c >= U'а' && c <= U'я') || (c >= U'А' && c <= U'Я') || c == U'ё' ||
+                   c == U'Ё') {
+            ++russian;
+        }
+    }
+    if (latin > russian) {
+        return Layout::Us;
+    }
+    if (russian > latin) {
+        return Layout::Ru;
+    }
+    return std::nullopt;
 }
 
 }  // namespace punto
