@@ -303,8 +303,8 @@ build_target() {
     if ! podman run --rm -v "$work:/work:Z" \
         -e V="$version" -e PKGNAME="$PKGNAME" -e BUILD_SCRIPT="$build_script" \
         "$image" bash -c "$(declare -f container_build); container_build" 2>&1 | tee "$work/build.log"; then
-        if grep -qE "tests failed out of" "$work/build.log"; then
-            fail "Package build runs the tests ($(grep -E "tests failed out of" "$work/build.log" | tail -1))"
+        if grep -qE "[1-9][0-9]* tests failed out of" "$work/build.log"; then
+            fail "Package build runs the tests ($(grep -E "[1-9][0-9]* tests failed out of" "$work/build.log" | tail -1))"
         else
             fail "Script builds the package of a distribution (the package build failed)"
         fi
