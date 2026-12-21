@@ -157,7 +157,7 @@ void run(const std::vector<Step>& steps) {
         instance.inputMethodManager().setGroup(std::move(group));
         field = std::make_unique<Field>(instance, *instance.addonManager().addon("testfrontend"));
         timer = instance.eventLoop().addTimeEvent(
-            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC), 0,
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC), 1000,  // 1 ms; 0 means the sd-event default of 250 ms
             [&](fcitx::EventSourceTime* source, std::uint64_t) {
                 if (next < steps.size()) {
                     steps[next++](instance, *field);

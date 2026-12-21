@@ -19,6 +19,8 @@ constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
 // Delay of the commit after the forwarded BackSpaces.
 constexpr std::uint64_t kCommitDelayUs = 30'000;
+// Timer accuracy: 0 would mean the sd-event default of 250 ms, letting the commit slip far past 30 ms.
+constexpr std::uint64_t kTimerAccuracyUs = 1000;
 
 // Runs an event handler; an exception must not escape into Fcitx5 and end the whole process.
 template <typename F>
@@ -79,7 +81,7 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
             guarded([&] { onCommit(static_cast<fcitx::CommitStringEvent&>(event).text()); });
         }));
     commitTimer_ = instance_->eventLoop().addTimeEvent(
-        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs, 0,
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs, kTimerAccuracyUs,
         [this](fcitx::EventSourceTime*, std::uint64_t) {
             guarded([&] { flushPendingCommit(); });
             return true;
