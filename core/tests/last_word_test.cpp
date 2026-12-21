@@ -122,3 +122,19 @@ TEST_CASE("Backspace past the start empties the word") {
     CHECK(result->erase == 2);
     CHECK(result->insert == "пр");
 }
+
+TEST_CASE("Reset forgets the word") {
+    LastWord tracker;
+    tracker.type("ghbdtn");
+    tracker.reset();
+    CHECK(tracker.convert(Layout::Us) == std::nullopt);
+}
+
+TEST_CASE("Control character starts over") {
+    LastWord tracker;
+    tracker.type("abc\ngh");
+    const auto result = tracker.convert(Layout::Us);
+    REQUIRE(result);
+    CHECK(result->erase == 2);
+    CHECK(result->insert == "пр");
+}
