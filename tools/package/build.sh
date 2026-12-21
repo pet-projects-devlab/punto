@@ -37,7 +37,16 @@ version=$(git -C "$repo_root" show HEAD:CMakeLists.txt |
 readonly version
 
 pass() { echo "PASS: $*"; }
-fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
+fail() { echo "FAIL: $*"; }
+
+# Checks shared by the rpm targets, run in the build container after rpmbuild: the spec's %changelog
+# must name the project version, like debian/changelog for the ubuntu target.
+readonly RPM_CHANGELOG_CHECK='
+                changelog=$(rpm -qp --changelog /work/out/*.rpm | head -1)
+                if [[ $changelog != *" - $V-1" ]]; then
+                    echo "The spec %changelog has \"$changelog\", the project version is $V-1" >&2
+                    exit 1
+                fi'
 
 # ---------------------------------------------------------------------------------------------
 # Per-target settings.
@@ -112,12 +121,13 @@ configure_target() {
             build_script='
                 '"$dnf"' install rpm-build
                 spec="$SRC/packaging/rpm/'"$PKGNAME"'.spec"
-                mapfile -t deps < <(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                deps_txt=$(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                mapfile -t deps <<< "$deps_txt"
                 '"$dnf"' install "${deps[@]}"
                 mkdir -p ~/rpmbuild/SOURCES
                 cp /work/'"$PKGNAME"'-$V.tar.gz ~/rpmbuild/SOURCES/
                 rpmbuild -bb --define "punto_version $V" "$spec"
-                cp ~/rpmbuild/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'
+                cp ~/rpmbuild/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'"$RPM_CHANGELOG_CHECK"
             prepare="$dnf makecache"
             install_pkg="$dnf"' install "$PKG"'
             remove_pkg="$dnf remove $PKGNAME"
@@ -134,13 +144,14 @@ configure_target() {
                 '"$zypper"' refresh
                 '"$zypper"' install --no-recommends rpm-build
                 spec="$SRC/packaging/rpm/'"$PKGNAME"'.spec"
-                mapfile -t deps < <(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                deps_txt=$(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                mapfile -t deps <<< "$deps_txt"
                 '"$zypper"' install --no-recommends "${deps[@]// /}"
                 topdir=$(rpm -E %_topdir)
                 mkdir -p "$topdir/SOURCES"
                 cp /work/'"$PKGNAME"'-$V.tar.gz "$topdir/SOURCES/"
                 rpmbuild -bb --define "punto_version $V" "$spec"
-                cp "$topdir"/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'
+                cp "$topdir"/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'"$RPM_CHANGELOG_CHECK"
             prepare="$zypper refresh"
             install_pkg="$zypper"' install --allow-unsigned-rpm "$PKG"'
             remove_pkg="$zypper remove $PKGNAME"
@@ -191,11 +202,19 @@ container_checks() {
 
     # Directories of the distribution's own Fcitx5 addons: the library directory holds libunicode.so,
     # the addon directory holds unicode.conf.
-    libdir=$(dirname "$(find /usr -name libunicode.so -path '*fcitx5*' -print -quit)")
-    addondir=$(dirname "$(find /usr/share -name unicode.conf -path '*/fcitx5/addon/*' -print -quit)")
+    unicode_lib=$(find /usr -name libunicode.so -path '*fcitx5*' -print -quit)
+    unicode_conf=$(find /usr/share -name unicode.conf -path '*/fcitx5/addon/*' -print -quit)
     eval "$LIST_FILES" | sort > /tmp/files.txt
     echo "Package files:"; sed 's/^/  /' /tmp/files.txt
-    echo "Fcitx5 addon library directory: $libdir; addon directory: $addondir"
+    if [[ -n $unicode_lib && -n $unicode_conf ]]; then
+        libdir=$(dirname "$unicode_lib")
+        addondir=$(dirname "$unicode_conf")
+        echo "Fcitx5 addon library directory: $libdir; addon directory: $addondir"
+    else
+        # Not a failure of its own: the checks below fail, and this says why.
+        libdir=/nonexistent addondir=/nonexistent
+        echo "No Fcitx5 of the distribution found after install (no libunicode.so or unicode.conf)"
+    fi
 
     if grep -qx "$libdir/libpunto.so" /tmp/files.txt && [[ -f $libdir/libpunto.so ]] &&
         grep -qx "$addondir/punto.conf" /tmp/files.txt && [[ -f $addondir/punto.conf ]] &&
@@ -263,8 +282,13 @@ container_checks() {
 
 build_target() {
     local target=$1
-    failures=0
     configure_target "$target"
+    # A failed run must not leave the package of an earlier commit behind.
+    mkdir -p "$repo_root/dist/$target"
+    rm -f "$repo_root/dist/$target"/*
+    if [[ -n $(git -C "$repo_root" status --porcelain --untracked-files=no) ]]; then
+        echo "Note: uncommitted changes are not packaged; the package is built from HEAD." >&2
+    fi
 
     local work
     work=$(mktemp -d)
@@ -276,9 +300,16 @@ build_target() {
         -o "$work/$PKGNAME-$version.tar.gz" HEAD
 
     echo "==> $target: building in $image"
-    podman run --rm -v "$work:/work:Z" \
+    if ! podman run --rm -v "$work:/work:Z" \
         -e V="$version" -e PKGNAME="$PKGNAME" -e BUILD_SCRIPT="$build_script" \
-        "$image" bash -c "$(declare -f container_build); container_build" 2>&1 | tee "$work/build.log"
+        "$image" bash -c "$(declare -f container_build); container_build" 2>&1 | tee "$work/build.log"; then
+        if grep -qE "tests failed out of" "$work/build.log"; then
+            fail "Package build runs the tests ($(grep -E "tests failed out of" "$work/build.log" | tail -1))"
+        else
+            fail "Script builds the package of a distribution (the package build failed)"
+        fi
+        return 1
+    fi
 
     local files=("$work"/out/$pkg_glob)
     if [[ ${#files[@]} -eq 1 && -f ${files[0]} ]]; then
@@ -303,8 +334,6 @@ build_target() {
         "$image" bash -c "$(declare -f container_checks); container_checks" ||
         { echo "==> $target: checks failed" >&2; return 1; }
 
-    mkdir -p "$repo_root/dist/$target"
-    rm -f "$repo_root/dist/$target"/*
     cp "${files[0]}" "$repo_root/dist/$target/"
     pass "Script builds the package of a distribution (dist/$target/$(basename "${files[0]}"))"
 

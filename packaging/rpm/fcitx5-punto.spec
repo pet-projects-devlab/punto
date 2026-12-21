@@ -28,7 +28,7 @@ switches the keyboard layout, with undo.
 %autosetup
 
 %build
-%cmake -DCMAKE_BUILD_TYPE=Release
+%cmake
 %cmake_build
 
 %install
