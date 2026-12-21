@@ -61,7 +61,7 @@ configure_target() {
             license_path=/usr/share/licenses/$PKGNAME/LICENSE
             build_script='
                 pacman -Syu --noconfirm --needed base-devel sudo
-                useradd -m builder
+                id -u builder > /dev/null 2>&1 || useradd -m builder
                 echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
                 install -d -o builder /build
                 cp "$SRC"/packaging/arch/* /work/'"$PKGNAME"'-$V.tar.gz /build/
