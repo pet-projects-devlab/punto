@@ -1,10 +1,12 @@
 #include "punto_addon.hpp"
 
 #include <fcitx-config/iniparser.h>
+#include <fcitx-utils/log.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
 
 #include <cstdint>
+#include <exception>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,7 +29,10 @@ template <typename F>
 void guarded(F&& handler) noexcept {
     try {
         handler();
+    } catch (const std::exception& e) {
+        FCITX_ERROR() << "Punto: " << e.what();
     } catch (...) {
+        FCITX_ERROR() << "Punto: unknown exception";
     }
 }
 
@@ -78,6 +83,7 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
                                                   [this](fcitx::Event&) {
                                                       if (!converting_) {
                                                           session_.reset();
+                                                          lastKeyText_.clear();
                                                       }
                                                   }));
     }

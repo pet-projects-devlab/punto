@@ -384,6 +384,21 @@ TEST_CASE("Key pressed before the delayed commit") {
     CHECK(afterKey == expected);
 }
 
+TEST_CASE("Focus change before the delayed commit") {
+    std::vector<std::string> atFocusOut;
+    std::vector<std::string> afterDelay;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(kPause);
+             field.ic().focusOut();
+             atFocusOut = field.events;
+         },
+         [&](fcitx::Instance&, Field& field) { afterDelay = field.events; }});
+    CHECK(atFocusOut == backspaces_then(6, "привет"));
+    CHECK(afterDelay == atFocusOut);
+}
+
 TEST_CASE("Word typed in the Russian layout converts") {
     std::vector<std::string> typed;
     std::vector<std::string> events;
@@ -400,6 +415,7 @@ TEST_CASE("Word typed in the Russian layout converts") {
              events = field.events;
              im = field.im();
          }});
+    // Precondition of the scenario, not addon behavior: Fcitx5 commits the translated characters itself.
     CHECK(typed == std::vector<std::string>{"commit п", "commit р", "commit и", "commit в", "commit е",
                                             "commit т"});
     CHECK(events == backspaces_then(6, "ghbdtn"));
