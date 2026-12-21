@@ -208,3 +208,48 @@ TEST_CASE("Pause in another input method does nothing") {
     CHECK(events.empty());
     CHECK(im == "punto-test-other");
 }
+
+TEST_CASE("Focus change forgets the word") {
+    std::vector<std::string> events;
+    std::string im;
+    run([&](fcitx::Instance&, Field& field) {
+        field.type("ghbdtn");
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.events.clear();
+        field.press(kPause);
+        events = field.events;
+        im = field.im();
+    });
+    CHECK(events.empty());
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Manual layout switch forgets the word") {
+    std::vector<std::string> events;
+    std::string im;
+    run([&](fcitx::Instance&, Field& field) {
+        field.type("ghbdtn");
+        field.switchTo("keyboard-ru");
+        field.events.clear();
+        field.press(kPause);
+        events = field.events;
+        im = field.im();
+    });
+    CHECK(events.empty());
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Text committed by the input method is tracked") {
+    std::vector<std::string> typed;
+    std::vector<std::string> events;
+    run([&](fcitx::Instance&, Field& field) {
+        field.type("x");  // the test input method consumes `x` and commits `gh`
+        typed = field.events;
+        field.events.clear();
+        field.press(kPause);
+        events = field.events;
+    });
+    CHECK(typed == std::vector<std::string>{"commit gh"});
+    CHECK(events == backspaces_then(2, "пр"));
+}
