@@ -64,7 +64,13 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
         }));
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextFocusOut, fcitx::EventWatcherPhase::Default,
-        [this](fcitx::Event&) { guarded([&] { flushPendingCommit(); }); }));
+        [this](fcitx::Event& event) {
+            guarded([&] {
+                if (static_cast<fcitx::InputContextEvent&>(event).inputContext() == pendingField_.get()) {
+                    flushPendingCommit();
+                }
+            });
+        }));
     for (const auto type : {fcitx::EventType::InputContextFocusIn, fcitx::EventType::InputContextFocusOut,
                             fcitx::EventType::InputContextReset,
                             fcitx::EventType::InputContextSwitchInputMethod}) {
@@ -102,6 +108,9 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     if (event.isRelease()) {
         return;
     }
+    // Own commits of the previous key were delivered when its event blocker ended, and timer commits
+    // are delivered at once; anything still expected now was lost or changed (e.g. by a commit filter).
+    ownCommits_.clear();
     // A key pressed before the delayed commit gets the converted text in front of it.
     flushPendingCommit();
     if (!event.key().checkKeyList(*config_.convertKeys)) {

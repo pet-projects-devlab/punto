@@ -341,21 +341,29 @@ TEST_CASE("Changed hotkey converts") {
 TEST_CASE("Pause again restores the word when events are delivered late") {
     std::vector<std::string> events;
     std::string im;
+    std::vector<std::string> third;
     run({[&](fcitx::Instance&, Field& field) {
-             field.lateDelivery = true;
+             // Both presses in one step: the first commit is still pending at the second Pause, which
+             // commits it while the frontend blocks events, so that own commit arrives late.
              field.type("ghbdtn");
              field.press(kPause);
-         },
-         [&](fcitx::Instance&, Field& field) {
              field.events.clear();
              field.press(kPause);
          },
          [&](fcitx::Instance&, Field& field) {
              events = field.events;
              im = field.im();
-         }});
-    CHECK(events == backspaces_then(6, "ghbdtn"));
+             // A late own commit tracked as typed text would show up in the next conversion.
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { third = field.events; }});
+    auto expected = std::vector<std::string>{"commit привет"};
+    const auto second = backspaces_then(6, "ghbdtn");
+    expected.insert(expected.end(), second.begin(), second.end());
+    CHECK(events == expected);
     CHECK(im == "keyboard-us");
+    CHECK(third == backspaces_then(6, "привет"));
 }
 
 TEST_CASE("Key pressed before the delayed commit") {
