@@ -4,8 +4,10 @@
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace punto::fcitx5 {
 
@@ -15,6 +17,8 @@ constexpr const char* kConfigFile = "conf/punto.conf";
 constexpr const char* kUs = "keyboard-us";
 constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
+// Delay of the commit after the forwarded BackSpaces.
+constexpr std::uint64_t kCommitDelayUs = 30'000;
 
 // Runs an event handler; an exception must not escape into Fcitx5 and end the whole process.
 template <typename F>
@@ -56,6 +60,9 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
         [this](fcitx::Event& event) {
             guarded([&] { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); });
         }));
+    watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusOut, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event&) { guarded([&] { flushPendingCommit(); }); }));
     for (const auto type : {fcitx::EventType::InputContextFocusIn, fcitx::EventType::InputContextFocusOut,
                             fcitx::EventType::InputContextReset,
                             fcitx::EventType::InputContextSwitchInputMethod}) {
@@ -69,10 +76,15 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event& event) {
-            if (!converting_) {
-                guarded([&] { session_.commit(static_cast<fcitx::CommitStringEvent&>(event).text()); });
-            }
+            guarded([&] { onCommit(static_cast<fcitx::CommitStringEvent&>(event).text()); });
         }));
+    commitTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs, 0,
+        [this](fcitx::EventSourceTime*, std::uint64_t) {
+            guarded([&] { flushPendingCommit(); });
+            return true;
+        });
+    commitTimer_->setEnabled(false);
 }
 
 void PuntoAddon::setConfig(const fcitx::RawConfig& config) {
@@ -85,7 +97,12 @@ void PuntoAddon::reloadConfig() {
 }
 
 void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
-    if (converting_ || event.isRelease() || !event.key().checkKeyList(*config_.convertKeys)) {
+    if (event.isRelease()) {
+        return;
+    }
+    // A key pressed before the delayed commit gets the converted text in front of it.
+    flushPendingCommit();
+    if (!event.key().checkKeyList(*config_.convertKeys)) {
         return;
     }
     event.filterAndAccept();
@@ -93,10 +110,18 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
 }
 
 void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
-    if (converting_ || event.isRelease() || event.filtered()) {
+    if (event.isRelease() || event.filtered()) {
         return;
     }
     session_.key(key_input(event.key()));
+}
+
+void PuntoAddon::onCommit(const std::string& text) {
+    if (!ownCommits_.empty() && ownCommits_.front() == text) {
+        ownCommits_.pop_front();
+        return;
+    }
+    session_.commit(text);
 }
 
 void PuntoAddon::convert(fcitx::InputContext* ic) {
@@ -105,14 +130,6 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         return;
     }
     const auto command = session_.convert(*current);
-    // Clears the guard even if a Fcitx5 call throws, so the addon never stays deaf to its events.
-    struct Guard {
-        bool& flag;
-        explicit Guard(bool& f) : flag(f) { flag = true; }
-        ~Guard() { flag = false; }
-        Guard(const Guard&) = delete;
-        Guard& operator=(const Guard&) = delete;
-    } guard{converting_};
     // BackSpace with its X11 keycode: XIM clients look keys up by keycode.
     const fcitx::Key backspace(FcitxKey_BackSpace, fcitx::KeyStates(), kBackSpaceCode);
     for (std::size_t i = 0; i < command.erase; ++i) {
@@ -120,9 +137,36 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         ic->forwardKey(backspace, true);
     }
     if (!command.insert.empty()) {
-        ic->commitString(command.insert);
+        pendingField_ = ic->watch();
+        pendingText_ = command.insert;
+        commitTimer_->setTime(fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs);
+        commitTimer_->setOneShot();
     }
+    // Clears the flag even if a Fcitx5 call throws, so the addon never stays deaf to resets.
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+        Guard(const Guard&) = delete;
+        Guard& operator=(const Guard&) = delete;
+    } guard{converting_};
     instance_->setCurrentInputMethod(ic, command.switch_to == Layout::Us ? kUs : kRu, false);
+}
+
+void PuntoAddon::flushPendingCommit() {
+    commitTimer_->setEnabled(false);
+    if (pendingText_.empty()) {
+        return;
+    }
+    auto* ic = pendingField_.get();
+    auto text = std::move(pendingText_);
+    pendingText_.clear();
+    pendingField_.unwatch();
+    if (ic == nullptr) {
+        return;  // the field is gone: nothing to commit into
+    }
+    ownCommits_.push_back(text);
+    ic->commitString(text);
 }
 
 fcitx::AddonInstance* PuntoAddonFactory::create(fcitx::AddonManager* manager) {
