@@ -1,0 +1,8 @@
+[Addon]
+Name=testfrontend
+Category=Frontend
+Type=SharedLibrary
+Library=libtestfrontend
+Version=5.1.7
+OnDemand=False
+Configurable=False

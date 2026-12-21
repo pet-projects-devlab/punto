@@ -1,0 +1,8 @@
+[Addon]
+Name=puntotestim
+Category=InputMethod
+Type=SharedLibrary
+Library=libpuntotestim
+Version=0.1.0
+OnDemand=False
+Configurable=False

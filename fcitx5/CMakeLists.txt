@@ -10,3 +10,7 @@ configure_file(punto.conf.in ${CMAKE_CURRENT_BINARY_DIR}/punto.conf @ONLY)
 
 install(TARGETS punto DESTINATION ${FCITX_INSTALL_ADDONDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/punto.conf DESTINATION ${FCITX_INSTALL_PKGDATADIR}/addon)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

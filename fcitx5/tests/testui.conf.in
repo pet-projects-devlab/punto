@@ -1,0 +1,8 @@
+[Addon]
+Name=testui
+Category=UI
+Type=SharedLibrary
+Library=libtestui
+Version=5.1.7
+OnDemand=False
+Configurable=False
