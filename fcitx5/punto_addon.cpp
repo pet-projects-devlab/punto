@@ -14,6 +14,16 @@ namespace {
 constexpr const char* kConfigFile = "conf/punto.conf";
 constexpr const char* kUs = "keyboard-us";
 constexpr const char* kRu = "keyboard-ru";
+constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
+
+// Runs an event handler; an exception must not escape into Fcitx5 and end the whole process.
+template <typename F>
+void guarded(F&& handler) noexcept {
+    try {
+        handler();
+    } catch (...) {
+    }
+}
 
 std::optional<Layout> layout_of(const std::string& inputMethod) {
     if (inputMethod == kUs) {
@@ -38,10 +48,14 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
     reloadConfig();
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
-        [this](fcitx::Event& event) { onKeyBeforeInputMethod(static_cast<fcitx::KeyEvent&>(event)); }));
+        [this](fcitx::Event& event) {
+            guarded([&] { onKeyBeforeInputMethod(static_cast<fcitx::KeyEvent&>(event)); });
+        }));
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PostInputMethod,
-        [this](fcitx::Event& event) { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); }));
+        [this](fcitx::Event& event) {
+            guarded([&] { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); });
+        }));
     for (const auto type : {fcitx::EventType::InputContextFocusIn, fcitx::EventType::InputContextFocusOut,
                             fcitx::EventType::InputContextReset,
                             fcitx::EventType::InputContextSwitchInputMethod}) {
@@ -56,7 +70,7 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
         fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event& event) {
             if (!converting_) {
-                session_.commit(static_cast<fcitx::CommitStringEvent&>(event).text());
+                guarded([&] { session_.commit(static_cast<fcitx::CommitStringEvent&>(event).text()); });
             }
         }));
 }
@@ -91,16 +105,24 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         return;
     }
     const auto command = session_.convert(*current);
-    converting_ = true;
+    // Clears the guard even if a Fcitx5 call throws, so the addon never stays deaf to its events.
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+        Guard(const Guard&) = delete;
+        Guard& operator=(const Guard&) = delete;
+    } guard{converting_};
+    // BackSpace with its X11 keycode: XIM clients look keys up by keycode.
+    const fcitx::Key backspace(FcitxKey_BackSpace, fcitx::KeyStates(), kBackSpaceCode);
     for (std::size_t i = 0; i < command.erase; ++i) {
-        ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), false);
-        ic->forwardKey(fcitx::Key(FcitxKey_BackSpace), true);
+        ic->forwardKey(backspace, false);
+        ic->forwardKey(backspace, true);
     }
     if (!command.insert.empty()) {
         ic->commitString(command.insert);
     }
     instance_->setCurrentInputMethod(ic, command.switch_to == Layout::Us ? kUs : kRu, false);
-    converting_ = false;
 }
 
 fcitx::AddonInstance* PuntoAddonFactory::create(fcitx::AddonManager* manager) {
