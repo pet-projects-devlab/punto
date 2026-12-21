@@ -32,7 +32,18 @@ void LastWord::type(std::string_view utf8) {
     }
 }
 
-void LastWord::backspace() {}
+void LastWord::backspace() {
+    if (trailing_ > 0) {
+        --trailing_;
+        return;
+    }
+    // Scan forward to find where the last code point (or invalid byte) starts.
+    std::size_t last = 0;
+    for (std::size_t pos = 0; pos < word_.size(); pos += detail::decode(word_, pos).length) {
+        last = pos;
+    }
+    word_.erase(last);
+}
 
 void LastWord::reset() {}
 
