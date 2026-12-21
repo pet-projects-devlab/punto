@@ -215,8 +215,8 @@ build_target() {
         fail "Script builds the package of a distribution (package files: ${files[*]})"
         return 1
     fi
-    # ctest's summary line: "100% tests passed, 0 tests failed out of N".
-    if grep -qE "^100% tests passed, 0 tests failed out of [1-9]" "$work/build.log"; then
+    # ctest summary line: "100% tests passed, 0 tests failed out of N" or, newer, "100% tests passed out of N".
+    if grep -qE "^100% tests passed(, 0 tests failed)? out of [1-9]" "$work/build.log"; then
         pass "Package build runs the tests ($(grep -oE "out of [0-9]+" "$work/build.log" | tail -1))"
     else
         fail "Package build runs the tests"
