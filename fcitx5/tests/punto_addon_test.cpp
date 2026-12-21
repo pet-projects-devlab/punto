@@ -383,3 +383,25 @@ TEST_CASE("Key pressed before the delayed commit") {
     expected.push_back("commit ф");
     CHECK(afterKey == expected);
 }
+
+TEST_CASE("Word typed in the Russian layout converts") {
+    std::vector<std::string> typed;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.switchTo("keyboard-ru");
+             field.events.clear();
+             field.type("ghbdtn");  // Fcitx5 commits the translated characters of `keyboard-ru`
+             typed = field.events;
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(typed == std::vector<std::string>{"commit п", "commit р", "commit и", "commit в", "commit е",
+                                            "commit т"});
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+    CHECK(im == "keyboard-us");
+}
