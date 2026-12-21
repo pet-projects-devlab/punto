@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <fcitx-config/rawconfig.h>
+#include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/testing.h>
@@ -17,7 +18,10 @@
 #include <fcitx/instance.h>
 #include <testfrontend_public.h>
 
+#include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,10 +69,29 @@ public:
             });
     }
 
-    // Presses and releases `key`; returns whether the press was consumed.
+    // Presses and releases `key` the way the XIM and DBus frontends do: events to the application are
+    // blocked while the key is processed and delivered right after it. A press
+    // nobody consumed reaches the application after those events and is recorded as `key <name>`.
+    // Returns whether the press was consumed.
     bool press(const fcitx::Key& key) {
-        const bool consumed = frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, false);
-        frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, true);
+        bool consumed = false;
+        {
+            std::optional<fcitx::InputContextEventBlocker> blocker;
+            if (lateDelivery) {
+                blocker.emplace(ic_);
+            }
+            consumed = frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, false);
+        }
+        if (!consumed) {
+            events.push_back("key " + fcitx::Key::keySymToString(key.sym()));
+        }
+        {
+            std::optional<fcitx::InputContextEventBlocker> blocker;
+            if (lateDelivery) {
+                blocker.emplace(ic_);
+            }
+            frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, true);
+        }
         return consumed;
     }
 
@@ -86,7 +109,11 @@ public:
 
     fcitx::InputContext& ic() { return *ic_; }
 
-    // Forwarded key presses and committed texts, in order.
+    // Whether events to the application are blocked while a key is processed, as the XIM and DBus
+    // frontends do (default); false delivers them at once.
+    bool lateDelivery = true;
+
+    // Forwarded key presses, committed texts and keys that reached the application, in order.
     std::vector<std::string> events;
 
 private:
@@ -98,9 +125,16 @@ private:
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> commitWatcher_;
 };
 
+using Step = std::function<void(fcitx::Instance&, Field&)>;
+
+// Time between scenario steps: longer than the addon's 30 ms commit delay, so a delayed commit has
+// happened when the next step starts.
+constexpr std::uint64_t kStepGapUs = 100'000;
+
 // Starts an Instance with the addon, sets the group to `keyboard-us`, `keyboard-ru`,
-// `punto-test-other`, creates a focused field and runs `body` inside the event loop.
-void run(const std::function<void(fcitx::Instance&, Field&)>& body) {
+// `punto-test-other`, creates a focused field and runs `steps` one after another inside the event
+// loop, kStepGapUs apart.
+void run(const std::vector<Step>& steps) {
     fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
     char arg0[] = "punto_fcitx5_tests";
     char arg1[] = "--disable=all";
@@ -110,7 +144,10 @@ void run(const std::function<void(fcitx::Instance&, Field&)>& body) {
     instance.addonManager().registerDefaultLoader(nullptr);
     fcitx::EventDispatcher dispatcher;
     dispatcher.attach(&instance.eventLoop());
-    dispatcher.schedule([&instance, &body] {
+    std::unique_ptr<Field> field;
+    std::unique_ptr<fcitx::EventSourceTime> timer;
+    std::size_t next = 0;
+    dispatcher.schedule([&] {
         auto group = instance.inputMethodManager().currentGroup();
         group.inputMethodList().clear();
         for (const char* name : {"keyboard-us", "keyboard-ru", "punto-test-other"}) {
@@ -118,10 +155,20 @@ void run(const std::function<void(fcitx::Instance&, Field&)>& body) {
         }
         group.setDefaultInputMethod("");
         instance.inputMethodManager().setGroup(std::move(group));
-        auto* frontend = instance.addonManager().addon("testfrontend");
-        Field field(instance, *frontend);
-        body(instance, field);
-        instance.exit();
+        field = std::make_unique<Field>(instance, *instance.addonManager().addon("testfrontend"));
+        timer = instance.eventLoop().addTimeEvent(
+            CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC), 0,
+            [&](fcitx::EventSourceTime* source, std::uint64_t) {
+                if (next < steps.size()) {
+                    steps[next++](instance, *field);
+                    source->setNextInterval(kStepGapUs);
+                    source->setOneShot();
+                } else {
+                    field.reset();
+                    instance.exit();
+                }
+                return true;
+            });
     });
     instance.exec();
 }
@@ -141,14 +188,16 @@ TEST_CASE("Pause converts the typed word") {
     bool consumed = false;
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        startIm = field.im();
-        field.type("ghbdtn");
-        field.events.clear();
-        consumed = field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             startIm = field.im();
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(startIm == "keyboard-us");
     CHECK(consumed);
     CHECK(events == backspaces_then(6, "привет"));
@@ -159,14 +208,19 @@ TEST_CASE("Pause again restores the word") {
     bool consumed = false;
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        field.type("ghbdtn");
-        field.press(kPause);
-        field.events.clear();
-        consumed = field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             field.lateDelivery = false;
+             field.type("ghbdtn");
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(consumed);
     CHECK(events == backspaces_then(6, "ghbdtn"));
     CHECK(im == "keyboard-us");
@@ -177,13 +231,15 @@ TEST_CASE("Pause with nothing typed switches the layout") {
     bool consumed = false;
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        startIm = field.im();
-        field.events.clear();
-        consumed = field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             startIm = field.im();
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(startIm == "keyboard-us");
     CHECK(consumed);
     CHECK(events.empty());
@@ -195,15 +251,17 @@ TEST_CASE("Pause in another input method does nothing") {
     bool consumed = false;
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        field.switchTo("punto-test-other");
-        startIm = field.im();
-        field.type("ghbdtn");
-        field.events.clear();
-        consumed = field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             field.switchTo("punto-test-other");
+             startIm = field.im();
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(startIm == "punto-test-other");
     CHECK(consumed);
     CHECK(events.empty());
@@ -213,15 +271,17 @@ TEST_CASE("Pause in another input method does nothing") {
 TEST_CASE("Focus change forgets the word") {
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        field.type("ghbdtn");
-        field.ic().focusOut();
-        field.ic().focusIn();
-        field.events.clear();
-        field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("ghbdtn");
+             field.ic().focusOut();
+             field.ic().focusIn();
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(events.empty());
     CHECK(im == "keyboard-ru");
 }
@@ -229,14 +289,16 @@ TEST_CASE("Focus change forgets the word") {
 TEST_CASE("Manual layout switch forgets the word") {
     std::vector<std::string> events;
     std::string im;
-    run([&](fcitx::Instance&, Field& field) {
-        field.type("ghbdtn");
-        field.switchTo("keyboard-ru");
-        field.events.clear();
-        field.press(kPause);
-        events = field.events;
-        im = field.im();
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("ghbdtn");
+             field.switchTo("keyboard-ru");
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
     CHECK(events.empty());
     CHECK(im == "keyboard-us");
 }
@@ -244,13 +306,13 @@ TEST_CASE("Manual layout switch forgets the word") {
 TEST_CASE("Text committed by the input method is tracked") {
     std::vector<std::string> typed;
     std::vector<std::string> events;
-    run([&](fcitx::Instance&, Field& field) {
-        field.type("x");  // the test input method consumes `x` and commits `gh`
-        typed = field.events;
-        field.events.clear();
-        field.press(kPause);
-        events = field.events;
-    });
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("x");  // the test input method consumes `x` and commits `gh`
+             typed = field.events;
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
     CHECK(typed == std::vector<std::string>{"commit gh"});
     CHECK(events == backspaces_then(2, "пр"));
 }
@@ -259,17 +321,57 @@ TEST_CASE("Changed hotkey converts") {
     bool f12Consumed = false;
     std::vector<std::string> events;
     bool pauseConsumed = true;
-    run([&](fcitx::Instance& instance, Field& field) {
-        fcitx::RawConfig config;
-        config.setValueByPath("ConvertKeys/0", "F12");
-        instance.addonManager().addon("punto")->setConfig(config);
-        field.type("ghbdtn");
-        field.events.clear();
-        f12Consumed = field.press(key_with_code(FcitxKey_F12));
-        events = field.events;
-        pauseConsumed = field.press(kPause);
-    });
+    run({[&](fcitx::Instance& instance, Field& field) {
+             fcitx::RawConfig config;
+             config.setValueByPath("ConvertKeys/0", "F12");
+             instance.addonManager().addon("punto")->setConfig(config);
+             field.type("ghbdtn");
+             field.events.clear();
+             f12Consumed = field.press(key_with_code(FcitxKey_F12));
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             pauseConsumed = field.press(kPause);
+         }});
     CHECK(f12Consumed);
     CHECK(events == backspaces_then(6, "привет"));
     CHECK_FALSE(pauseConsumed);
+}
+
+TEST_CASE("Pause again restores the word when events are delivered late") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.lateDelivery = true;
+             field.type("ghbdtn");
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Key pressed before the delayed commit") {
+    std::vector<std::string> afterPause;
+    std::vector<std::string> afterKey;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.type("ghbdtn");
+        field.events.clear();
+        field.press(kPause);
+        afterPause = field.events;
+        field.press(key_with_code(FcitxKey_a));
+        afterKey = field.events;
+    }});
+    CHECK(afterPause == std::vector<std::string>(6, "forward BackSpace"));
+    // `keyboard-ru` is active after Pause: Fcitx5 translates the key `a` and commits `ф` for it.
+    auto expected = backspaces_then(6, "привет");
+    expected.push_back("commit ф");
+    CHECK(afterKey == expected);
 }
