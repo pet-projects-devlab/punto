@@ -111,6 +111,7 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     // Own commits of the previous key were delivered when its event blocker ended, and timer commits
     // are delivered at once; anything still expected now was lost or changed (e.g. by a commit filter).
     ownCommits_.clear();
+    lastKeyText_.clear();
     // A key pressed before the delayed commit gets the converted text in front of it.
     flushPendingCommit();
     if (!event.key().checkKeyList(*config_.convertKeys)) {
@@ -124,12 +125,18 @@ void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
     if (event.isRelease() || event.filtered()) {
         return;
     }
-    session_.key(key_input(event.key()));
+    const auto input = key_input(event.key());
+    session_.key(input);
+    lastKeyText_ = input.text;
 }
 
 void PuntoAddon::onCommit(const std::string& text) {
     if (!ownCommits_.empty() && ownCommits_.front() == text) {
         ownCommits_.pop_front();
+        return;
+    }
+    if (!lastKeyText_.empty() && lastKeyText_ == text) {
+        lastKeyText_.clear();  // the key's own character, committed by Fcitx5: already tracked
         return;
     }
     session_.commit(text);

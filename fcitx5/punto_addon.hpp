@@ -58,6 +58,9 @@ private:
     // Texts the addon committed whose CommitString events have not arrived yet; frontends may deliver
     // them after the key event.
     std::deque<std::string> ownCommits_;
+    // Text of the last key tracked at PostInputMethod: Fcitx5 may then commit the same character itself
+    // (layout differs from the system one), which must not be tracked again.
+    std::string lastKeyText_;
     // The delayed commit: its timer, field and text.
     std::unique_ptr<fcitx::EventSourceTime> commitTimer_;
     fcitx::TrackableObjectReference<fcitx::InputContext> pendingField_;

@@ -95,8 +95,9 @@ PROFILE
     k Pause; echo "2 empty line+Pause: $(im)"
     k g h b d t n; k Pause; k Pause; echo "3 ghbdtn+Pause+Pause: $(im)"; k Return
     k g h b d t n space; k Pause; echo "4 'ghbdtn '+Pause: $(im)"; k Return
-    # 5: a key right after Pause, before the delayed commit (ends in RU, so `a` gives `ф`)
-    k g h b d t n; xdotool key --delay 5 Pause a; sleep 0.4; echo "5 ghbdtn+Pause+a at once: $(im)"; k Return
+    # 5: a word typed in RU (step 4 ends in RU), then Pause and a key right after it, before the delayed
+    #    commit (Pause switches to US, so `a` stays `a`)
+    k g h b d t n; xdotool key --delay 5 Pause a; sleep 0.4; echo "5 RU word+Pause+a at once: $(im)"; k Return
     sleep 0.5
     local got expected
     got=$(sed 's/\r/\n/g' "$out" | cat -A)
@@ -108,7 +109,7 @@ PROFILE
         local bs6 bs7
         bs6=$(printf '\177%.0s' 1 2 3 4 5 6); bs7=$bs6$(printf '\177')
         expected=$(printf '%s\n' "ghbdtn${bs6}привет" "ghbdtn${bs6}привет${bs6}ghbdtn" \
-            "ghbdtn ${bs7}привет " "ghbdtn${bs6}приветф" | cat -A)
+            "ghbdtn ${bs7}привет " "привет${bs6}ghbdtna" | cat -A)
     fi
     if [ "$got" = "$expected" ]; then
         echo "RESULT: PASS ($app, $mode)"
