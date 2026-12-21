@@ -42,6 +42,23 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PostInputMethod,
         [this](fcitx::Event& event) { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); }));
+    for (const auto type : {fcitx::EventType::InputContextFocusIn, fcitx::EventType::InputContextFocusOut,
+                            fcitx::EventType::InputContextReset,
+                            fcitx::EventType::InputContextSwitchInputMethod}) {
+        watchers_.push_back(instance_->watchEvent(type, fcitx::EventWatcherPhase::Default,
+                                                  [this](fcitx::Event&) {
+                                                      if (!converting_) {
+                                                          session_.reset();
+                                                      }
+                                                  }));
+    }
+    watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event& event) {
+            if (!converting_) {
+                session_.commit(static_cast<fcitx::CommitStringEvent&>(event).text());
+            }
+        }));
 }
 
 void PuntoAddon::setConfig(const fcitx::RawConfig& config) {
