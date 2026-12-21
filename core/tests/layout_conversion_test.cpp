@@ -83,6 +83,14 @@ TEST_CASE("Empty text stays empty") {
 
 TEST_CASE("Invalid byte in the middle is kept") {
     CHECK(convert(std::string{"gh\xFF" "bdtn"}, Layout::Us) == std::string{"пр\xFF" "ивет"});
+    // Stray continuation byte.
+    CHECK(convert(std::string{"gh\x80" "bdtn"}, Layout::Us) == std::string{"пр\x80" "ивет"});
+    // Lead byte whose continuation is missing: the next valid character is not swallowed.
+    CHECK(convert(std::string{"gh\xE0\xA0" "bdtn"}, Layout::Us) ==
+          std::string{"пр\xE0\xA0" "ивет"});
+    // Sequence above U+10FFFF.
+    CHECK(convert(std::string{"gh\xF4\x90\x80\x80" "bdtn"}, Layout::Us) ==
+          std::string{"пр\xF4\x90\x80\x80" "ивет"});
 }
 
 TEST_CASE("Truncated sequence at the end is kept") {
@@ -90,8 +98,14 @@ TEST_CASE("Truncated sequence at the end is kept") {
 }
 
 TEST_CASE("Overlong and surrogate sequences are kept") {
-    const std::string overlong{"\xC0\xAF"};
+    const std::string overlong_inputs[] = {
+        std::string{"\xC0\xAF"},
+        std::string{"\xE0\x80\xAF"},
+        std::string{"\xF0\x80\x80\xAF"},
+    };
+    for (const auto& overlong : overlong_inputs) {
+        CHECK(convert(overlong, Layout::Us) == overlong);
+    }
     const std::string surrogate{"\xED\xA0\x80"};
-    CHECK(convert(overlong, Layout::Us) == overlong);
     CHECK(convert(surrogate, Layout::Us) == surrogate);
 }
