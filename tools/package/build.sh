@@ -101,6 +101,27 @@ configure_target() {
             list_files='dpkg-query -L '"$PKGNAME"
             pkg_version='dpkg-query -W -f="\${Version}" '"$PKGNAME"' | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
             ;;
+        fedora)
+            # The current stable Fedora release when this target was written.
+            image=registry.fedoraproject.org/fedora:45
+            pkg_glob="$PKGNAME-$version-*.x86_64.rpm"
+            license_path=/usr/share/licenses/$PKGNAME/LICENSE
+            build_script='
+                dnf -y install rpm-build
+                spec="$SRC/packaging/rpm/'"$PKGNAME"'.spec"
+                mapfile -t deps < <(rpmspec -q --buildrequires --define "punto_version $V" "$spec")
+                dnf -y install "${deps[@]}"
+                mkdir -p ~/rpmbuild/SOURCES
+                cp /work/'"$PKGNAME"'-$V.tar.gz ~/rpmbuild/SOURCES/
+                rpmbuild -bb --define "punto_version $V" "$spec"
+                cp ~/rpmbuild/RPMS/x86_64/'"$PKGNAME"'-$V-*.x86_64.rpm /work/out/'
+            prepare='dnf -y makecache'
+            install_pkg='dnf -y install "$PKG"'
+            remove_pkg='dnf -y remove '"$PKGNAME"
+            is_installed='rpm -q "$1"'
+            list_files='rpm -ql '"$PKGNAME"
+            pkg_version='rpm -q --qf "%{VERSION} %{RELEASE}\n" '"$PKGNAME"
+            ;;
         *)
             echo "Target $1: not implemented" >&2
             return 1
