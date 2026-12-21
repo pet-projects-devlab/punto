@@ -1,0 +1,33 @@
+# Maintainer: Pet Projects <pet.projects@devlab.by>
+#
+# Built by tools/package/build.sh, which sets pkgver from the project version and provides the source
+# tarball made from HEAD with `git archive`.
+
+pkgname=fcitx5-punto
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Fcitx5 addon that converts the last word typed in the wrong keyboard layout (RU/EN)'
+arch=(x86_64)
+license=(MIT)
+depends=(fcitx5)
+makedepends=(cmake catch2)
+install=fcitx5-punto.install
+source=("$pkgname-$pkgver.tar.gz")
+# The tarball is generated locally from the commit being packaged; there is no published checksum.
+sha256sums=('SKIP')
+
+build() {
+    cmake -S "$pkgname-$pkgver" -B build \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_BUILD_TYPE=Release
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 "$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

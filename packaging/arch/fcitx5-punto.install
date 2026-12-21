@@ -1,0 +1,7 @@
+post_install() {
+    echo "fcitx5-punto: restart Fcitx5 (fcitx5 -r) or log out and in again so that Punto is loaded."
+}
+
+post_upgrade() {
+    post_install
+}
