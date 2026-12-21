@@ -12,7 +12,7 @@ namespace punto {
 // What an adapter does to the input field to convert the last word: erase `erase` characters (Unicode
 // code points; an invalid UTF-8 byte counts as one) left of the cursor, then insert `insert`.
 struct Replacement {
-    std::size_t erase;
+    std::size_t erase = 0;
     std::string insert;
 };
 
@@ -32,7 +32,7 @@ public:
 
     // Returns the replacement converting the last word from `current` to the other layout, keeping the
     // trailing spaces, and tracks the converted word; std::nullopt when no word is tracked.
-    std::optional<Replacement> convert(Layout current);
+    [[nodiscard]] std::optional<Replacement> convert(Layout current);
 
 private:
     std::string word_;

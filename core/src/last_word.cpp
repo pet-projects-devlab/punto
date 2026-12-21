@@ -2,6 +2,8 @@
 
 #include "utf8.hpp"
 
+#include <utility>
+
 namespace punto {
 namespace {
 
@@ -61,9 +63,11 @@ std::optional<Replacement> LastWord::convert(Layout current) {
     if (word_.empty()) {
         return std::nullopt;
     }
-    const std::size_t erase = count_code_points(word_) + trailing_;
-    word_ = punto::convert(word_, current);
-    return Replacement{erase, word_ + std::string(trailing_, ' ')};
+    // Build the result first so the tracked word changes only when nothing can throw any more.
+    std::string converted = punto::convert(word_, current);
+    Replacement result{count_code_points(word_) + trailing_, converted + std::string(trailing_, ' ')};
+    word_ = std::move(converted);
+    return result;
 }
 
 }  // namespace punto
