@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <fcitx-config/rawconfig.h>
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/testing.h>
@@ -252,4 +253,23 @@ TEST_CASE("Text committed by the input method is tracked") {
     });
     CHECK(typed == std::vector<std::string>{"commit gh"});
     CHECK(events == backspaces_then(2, "пр"));
+}
+
+TEST_CASE("Changed hotkey converts") {
+    bool f12Consumed = false;
+    std::vector<std::string> events;
+    bool pauseConsumed = true;
+    run([&](fcitx::Instance& instance, Field& field) {
+        fcitx::RawConfig config;
+        config.setValueByPath("ConvertKeys/0", "F12");
+        instance.addonManager().addon("punto")->setConfig(config);
+        field.type("ghbdtn");
+        field.events.clear();
+        f12Consumed = field.press(key_with_code(FcitxKey_F12));
+        events = field.events;
+        pauseConsumed = field.press(kPause);
+    });
+    CHECK(f12Consumed);
+    CHECK(events == backspaces_then(6, "привет"));
+    CHECK_FALSE(pauseConsumed);
 }
