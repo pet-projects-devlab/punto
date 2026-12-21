@@ -1,0 +1,20 @@
+Source: fcitx5-punto
+Section: utils
+Priority: optional
+Maintainer: Pet Projects <pet.projects@devlab.by>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               libfcitx5core-dev,
+               libfcitx5config-dev,
+               libfcitx5utils-dev,
+               fcitx5-modules-dev,
+               catch2
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: fcitx5-punto
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, fcitx5
+Description: Fcitx5 addon that converts text typed in the wrong keyboard layout
+ Punto converts the last word typed in the wrong keyboard layout (Russian and
+ English) on a hotkey and switches the keyboard layout, with undo.

@@ -76,6 +76,31 @@ configure_target() {
             list_files='pacman -Qlq '"$PKGNAME"
             pkg_version='pacman -Q '"$PKGNAME"' | awk "{print \$2}" | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
             ;;
+        ubuntu)
+            image=docker.io/library/ubuntu:24.04
+            pkg_glob="${PKGNAME}_$version-*_amd64.deb"
+            license_path=/usr/share/doc/$PKGNAME/copyright
+            build_script='
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update
+                apt-get install -y --no-install-recommends build-essential dpkg-dev
+                cd "$SRC"
+                cp -r packaging/debian debian
+                changelog_version=$(dpkg-parsechangelog -S Version)
+                if [[ $changelog_version != "$V-1" ]]; then
+                    echo "debian/changelog has $changelog_version, the project version is $V-1" >&2
+                    exit 1
+                fi
+                apt-get build-dep -y ./
+                dpkg-buildpackage -us -uc -b
+                cp ../'"$PKGNAME"'_*_amd64.deb /work/out/'
+            prepare='apt-get update'
+            install_pkg='DEBIAN_FRONTEND=noninteractive apt-get install -y "$PKG"'
+            remove_pkg='DEBIAN_FRONTEND=noninteractive apt-get remove -y '"$PKGNAME"
+            is_installed='dpkg-query -W -f="\${Status}" "$1" 2> /dev/null | grep -q "install ok installed"'
+            list_files='dpkg-query -L '"$PKGNAME"
+            pkg_version='dpkg-query -W -f="\${Version}" '"$PKGNAME"' | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
+            ;;
         *)
             echo "Target $1: not implemented" >&2
             return 1
@@ -127,7 +152,7 @@ container_checks() {
 
     if grep -qx "$libdir/libpunto.so" /tmp/files.txt && [[ -f $libdir/libpunto.so ]] &&
         grep -qx "$addondir/punto.conf" /tmp/files.txt && [[ -f $addondir/punto.conf ]] &&
-        grep -qx "$LICENSE_PATH" /tmp/files.txt && grep -q "MIT License" "$LICENSE_PATH"; then
+        grep -qx "$LICENSE_PATH" /tmp/files.txt && grep -q "Permission is hereby granted, free of charge" "$LICENSE_PATH"; then
         pass "Package installs the addon and the license"
     else
         fail "Package installs the addon and the license"
