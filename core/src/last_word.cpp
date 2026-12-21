@@ -17,7 +17,14 @@ std::size_t count_code_points(std::string_view text) noexcept {
 }  // namespace
 
 void LastWord::type(std::string_view utf8) {
+    // Space and control characters are ASCII and never occur inside a multi-byte UTF-8 sequence, so a
+    // byte-wise scan finds them and lets a sequence split across calls join up in `word_`.
     for (const char byte : utf8) {
+        const auto unit = static_cast<unsigned char>(byte);
+        if (unit < 0x20 || unit == 0x7F) {
+            reset();
+            continue;
+        }
         if (byte == ' ') {
             if (!word_.empty()) {
                 ++trailing_;
@@ -45,7 +52,10 @@ void LastWord::backspace() {
     word_.erase(last);
 }
 
-void LastWord::reset() {}
+void LastWord::reset() {
+    word_.clear();
+    trailing_ = 0;
+}
 
 std::optional<Replacement> LastWord::convert(Layout current) {
     if (word_.empty()) {
