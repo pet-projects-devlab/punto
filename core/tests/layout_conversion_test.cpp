@@ -2,7 +2,9 @@
 
 #include <punto/layout.hpp>
 
+#include <iterator>
 #include <string>
+#include <utility>
 
 using punto::convert;
 using punto::Layout;
@@ -22,4 +24,59 @@ TEST_CASE("US punctuation keys give Russian letters") {
 
 TEST_CASE("Unmapped characters are kept") {
     CHECK(convert("ghbdtn мир 😀\t", Layout::Us) == "привет мир 😀\t");
+}
+
+TEST_CASE("Ruddshch becomes hello") {
+    CHECK(convert("руддщ", Layout::Ru) == "hello");
+}
+
+TEST_CASE("Russian punctuation converts by key position") {
+    CHECK(convert(".,\"№;:?/", Layout::Ru) == "/?@#$^&|");
+}
+
+TEST_CASE("Full key table converts in both directions") {
+    // The rows of the spec table, written out literally so a typo in the library table is caught.
+    struct Row {
+        const char* us_plain;
+        const char* us_shift;
+        const char* ru_plain;
+        const char* ru_shift;
+    };
+    const Row rows[] = {
+        {"`", "~", "ё", "Ё"},   {"1", "!", "1", "!"},   {"2", "@", "2", "\""},
+        {"3", "#", "3", "№"},   {"4", "$", "4", ";"},   {"5", "%", "5", "%"},
+        {"6", "^", "6", ":"},   {"7", "&", "7", "?"},   {"8", "*", "8", "*"},
+        {"9", "(", "9", "("},   {"0", ")", "0", ")"},   {"-", "_", "-", "_"},
+        {"=", "+", "=", "+"},   {"q", "Q", "й", "Й"},   {"w", "W", "ц", "Ц"},
+        {"e", "E", "у", "У"},   {"r", "R", "к", "К"},   {"t", "T", "е", "Е"},
+        {"y", "Y", "н", "Н"},   {"u", "U", "г", "Г"},   {"i", "I", "ш", "Ш"},
+        {"o", "O", "щ", "Щ"},   {"p", "P", "з", "З"},   {"[", "{", "х", "Х"},
+        {"]", "}", "ъ", "Ъ"},   {"a", "A", "ф", "Ф"},   {"s", "S", "ы", "Ы"},
+        {"d", "D", "в", "В"},   {"f", "F", "а", "А"},   {"g", "G", "п", "П"},
+        {"h", "H", "р", "Р"},   {"j", "J", "о", "О"},   {"k", "K", "л", "Л"},
+        {"l", "L", "д", "Д"},   {";", ":", "ж", "Ж"},   {"'", "\"", "э", "Э"},
+        {"z", "Z", "я", "Я"},   {"x", "X", "ч", "Ч"},   {"c", "C", "с", "С"},
+        {"v", "V", "м", "М"},   {"b", "B", "и", "И"},   {"n", "N", "т", "Т"},
+        {"m", "M", "ь", "Ь"},   {",", "<", "б", "Б"},   {".", ">", "ю", "Ю"},
+        {"/", "?", ".", ","},   {"\\", "|", "\\", "/"},
+    };
+    STATIC_REQUIRE(std::size(rows) == 47);
+    for (const auto& row : rows) {
+        const std::pair<std::string, std::string> levels[] = {
+            {row.us_plain, row.ru_plain},
+            {row.us_shift, row.ru_shift},
+        };
+        for (const auto& [us, ru] : levels) {
+            CAPTURE(us, ru);
+            CHECK(convert(us, Layout::Us) == ru);
+            CHECK(convert(ru, Layout::Ru) == us);
+            CHECK(convert(convert(us, Layout::Us), Layout::Ru) == us);
+            CHECK(convert(convert(ru, Layout::Ru), Layout::Us) == ru);
+        }
+    }
+}
+
+TEST_CASE("Empty text stays empty") {
+    CHECK(convert("", Layout::Us).empty());
+    CHECK(convert("", Layout::Ru).empty());
 }
