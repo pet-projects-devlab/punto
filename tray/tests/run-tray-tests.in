@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the tray tests with the given Catch2 arguments on a private session bus.
+rm -f "@PUNTO_FCITX_STARTED@"
+XDG_DATA_HOME="@PUNTO_TEST_DATA_HOME@"
+export XDG_DATA_HOME
+exec dbus-run-session -- "@PUNTO_TRAY_TESTS@" "$@"

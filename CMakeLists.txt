@@ -24,3 +24,8 @@ option(PUNTO_FCITX5 "Build the Fcitx5 addon" ON)
 if(PUNTO_FCITX5)
     add_subdirectory(fcitx5)
 endif()
+
+option(PUNTO_TRAY "Build the Qt6 tray program" OFF)
+if(PUNTO_TRAY)
+    add_subdirectory(tray)
+endif()
