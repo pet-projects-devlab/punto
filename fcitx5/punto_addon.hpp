@@ -66,6 +66,10 @@ FCITX_CONFIGURATION(PuntoConfig,
                     fcitx::Option<std::vector<std::string>> excludedPrograms{
                         this, "ExcludedPrograms", "Do not work in these programs"};);
 
+// The last used program, for the tray: never saved and not in the settings window.
+FCITX_CONFIGURATION(ProgramConfig, fcitx::Option<std::string> name{this, "Name", "Name"};
+                    fcitx::Option<bool> excluded{this, "Excluded", "Excluded", false};);
+
 // The Punto module: converts the last typed word or changes the selected text on a hotkey and switches
 // between the input methods `keyboard-us` and `keyboard-ru`.
 class PuntoAddon : public fcitx::AddonInstance {
@@ -75,6 +79,10 @@ public:
     const fcitx::Configuration* getConfig() const override { return &config_; }
     void setConfig(const fcitx::RawConfig& config) override;
     void reloadConfig() override;
+    // The path `program`: the last used program and whether it is excluded. Setting it excludes the named
+    // program or ends that.
+    const fcitx::Configuration* getSubConfig(const std::string& path) const override;
+    void setSubConfig(const std::string& path, const fcitx::RawConfig& config) override;
 
 private:
     // Makes a changed configuration effective: finishes a started conversion and forgets the tracked word.
@@ -123,6 +131,10 @@ private:
 
     fcitx::Instance* instance_;
     PuntoConfig config_;
+    // Name of the program that received the latest key press; empty when it has none.
+    std::string lastProgram_;
+    // What getSubConfig() returned last.
+    mutable ProgramConfig programReport_;
     // One session for the focused field: it is reset on every focus change.
     Session session_;
     Selection selection_;

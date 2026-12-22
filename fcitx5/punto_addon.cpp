@@ -21,6 +21,8 @@ namespace punto::fcitx5 {
 namespace {
 
 constexpr const char* kConfigFile = "conf/punto.conf";
+// Path of the last used program below the addon configuration.
+constexpr const char* kProgramPath = "program";
 constexpr const char* kUs = "keyboard-us";
 constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
@@ -154,6 +156,37 @@ void PuntoAddon::reloadConfig() {
     applyConfig();
 }
 
+const fcitx::Configuration* PuntoAddon::getSubConfig(const std::string& path) const {
+    if (path != kProgramPath) {
+        return nullptr;
+    }
+    programReport_.name.setValue(lastProgram_);
+    programReport_.excluded.setValue(is_listed(*config_.excludedPrograms, lastProgram_));
+    return &programReport_;
+}
+
+void PuntoAddon::setSubConfig(const std::string& path, const fcitx::RawConfig& config) {
+    const auto* name = config.valueByPath("Name");
+    const auto* excluded = config.valueByPath("Excluded");
+    // A blank name is not even the same program as itself.
+    if (path != kProgramPath || name == nullptr || excluded == nullptr || !same_program(*name, *name)) {
+        return;
+    }
+    auto programs = *config_.excludedPrograms;
+    if (*excluded == "True") {
+        if (!is_listed(programs, *name)) {
+            programs.push_back(*name);
+        }
+    } else if (*excluded == "False") {
+        std::erase_if(programs, [&](const std::string& entry) { return same_program(entry, *name); });
+    } else {
+        return;
+    }
+    config_.excludedPrograms.setValue(std::move(programs));
+    applyConfig();
+    fcitx::safeSaveAsIni(config_, kConfigFile);
+}
+
 void PuntoAddon::applyConfig() {
     cancelUndo();
     selection_.end_undo();
@@ -174,6 +207,7 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
         onKeyRelease(event.rawKey());
         return;
     }
+    lastProgram_ = event.inputContext()->program();
     // Own commits of the previous key were delivered when its event blocker ended, and timer commits
     // are delivered at once; anything still expected now was lost or changed (e.g. by a commit filter).
     ownCommits_.clear();
