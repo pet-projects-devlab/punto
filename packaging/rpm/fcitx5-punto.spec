@@ -1,6 +1,6 @@
 # Built by tools/package/build.sh, which passes the project version as punto_version and provides the
 # source tarball made from HEAD with `git archive`. One spec for Fedora and openSUSE.
-%{!?punto_version:%global punto_version 0.1.0}
+%{!?punto_version:%global punto_version 0.2.0}
 
 Name:           fcitx5-punto
 Version:        %{punto_version}
