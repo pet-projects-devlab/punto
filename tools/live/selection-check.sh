@@ -39,7 +39,8 @@ caption() {
 }
 
 HOME_KEY=102 END=107 UP=103 DOWN=108 RIGHT=106
-to_line() { with $CTRL $HOME_KEY; [ "$1" -gt 1 ] && keys $(repeat $DOWN $(($1 - 1))); }
+# Escape first: the completion popup of Kate takes the arrow keys.
+to_line() { keys 1; with $CTRL $HOME_KEY; [ "$1" -gt 1 ] && keys $(repeat $DOWN $(($1 - 1))); }
 select_word() { to_line "$1"; keys $RIGHT $RIGHT $RIGHT; with $SHIFT $(repeat $RIGHT 6); }
 select_two_lines() { to_line "$1"; with $SHIFT $DOWN $END; }
 focused() { guard "$PID" || die "the window lost the focus"; }
@@ -141,8 +142,8 @@ check_document() {
     focused; set_im keyboard-us
     select_two_lines 9; hotkey $SHIFT; hotkey $SHIFT
     # Nothing selected: the letter typed after Alt+Pause must reach the text, not a menu.
-    focused; set_im keyboard-us; shot before
-    to_line 11; keys $END; shot atend
+    focused; set_im keyboard-us
+    to_line 11; keys $END
     hotkey $ALT; keys 16
     sleep 0.5; shot result
     focused
@@ -163,13 +164,15 @@ check_document() {
 # Moves the pointer to a position in the window, at most <tolerance> away.
 point_at() { # <x> <y> <tolerance>
     local since x y cx cy dx dy i
-    for i in 1 2 3 4 5 6 7 8 9 10; do
+    # The pointer is accelerated: half of the way from far away, single steps near the target.
+    step() { if [ "${1#-}" -gt 12 ]; then echo $(($1 / 2)); else echo $((($1 > 0) - ($1 < 0))); fi; }
+    for ((i = 0; i < 25; i++)); do
         since=$(date '+%Y-%m-%d %H:%M:%S')
         kwin_js "const w=workspace.activeWindow; print('PUNTO_POS '+Math.round(w.clientGeometry.x)+' '+Math.round(w.clientGeometry.y)+' '+Math.round(workspace.cursorPos.x)+' '+Math.round(workspace.cursorPos.y));"
         read -r _ x y cx cy < <(journalctl --user --since "$since" --no-pager -o cat | grep -o 'PUNTO_POS.*' | tail -1)
         dx=$((x + $1 - cx)) dy=$((y + $2 - cy))
         [ ${dx#-} -le "$3" ] && [ ${dy#-} -le "$3" ] && return 0
-        ydotool mousemove -x $(((dx + dx % 2) / 2)) -y $(((dy + dy % 2) / 2)); sleep 0.1
+        ydotool mousemove -x "$(step $dx)" -y "$(step $dy)"
     done
     die "the pointer did not reach $1,$2 (off by $dx,$dy)"
 }
@@ -179,14 +182,15 @@ drag() { # <x1> <y> <x2>
     local i
     point_at "$1" "$2" 3; focused
     ydotool click 0x40 >/dev/null; sleep 0.1
-    for ((i = 0; i < (($3 - $1) / 6); i++)); do ydotool mousemove -x 3 -y 0; sleep 0.08; done
+    for ((i = 0; i < 3; i++)); do ydotool mousemove -x 4 -y 0; sleep 0.08; done
+    point_at "$3" "$2" 3
     ydotool click 0x80 >/dev/null; sleep 0.5
 }
 
 check_konsole() {
     set_im keyboard-us; focused
     type_text "ghbdtn"; sleep 0.4
-    point_at 22 "${TOP:-70}" 5; focused
+    point_at 22 "${TOP:-56}" 4; focused
     ydotool click 0xC0 >/dev/null; ydotool click 0xC0 >/dev/null; sleep 0.7
     shot selected   # shows that the word is selected
     hotkey $SHIFT

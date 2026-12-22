@@ -1217,3 +1217,40 @@ TEST_CASE("No Control tap without Alt") {
          [&](fcitx::Instance&, Field& field) { events = field.events; }});
     CHECK(events.empty());
 }
+
+TEST_CASE("Late text of the previous field does not hide a terminal") {
+    std::vector<std::string> late;
+    std::vector<std::string> fromTerminal;
+    std::vector<std::string> sameText;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.report("end", 3, 3);
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.report("end", 3, 3);
+        field.report("", 0, 0);
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        late = field.events;
+
+        // From a terminal to a terminal that has not reported yet.
+        field.events.clear();
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        fromTerminal = field.events;
+
+        // Back in a text field whose text has not changed the primary selection counts.
+        field.events.clear();
+        field.report("end", 3, 3);
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.report("end", 3, 3);
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        sameText = field.events;
+    }});
+    CHECK(late.empty());
+    CHECK(fromTerminal.empty());
+    CHECK(sameText == std::vector<std::string>{"commit привет"});
+}
