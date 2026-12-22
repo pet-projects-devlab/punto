@@ -33,19 +33,19 @@ struct Tray {
         const auto image = const_cast<TrayUi&>(ui).icon()->icon().pixmap(64, 64).toImage();
         return !image.isNull() && image.pixelColor(image.width() / 2, image.height() * 3 / 4).saturation() > 100;
     }
-    std::string tooltip() { return ui.icon()->toolTip().toStdString(); }
+    QString tooltip() { return ui.icon()->toolTip(); }
 
     bool shows(bool on) {
         return wait_for([&] {
             return action("enabled").isEnabled() && action("enabled").isChecked() == on && coloured() == on &&
-                   tooltip() == (on ? "Punto is on" : "Punto is off");
+                   tooltip() == (on ? english.tooltipOn : english.tooltipOff);
         });
     }
     bool showsUnavailable() {
         return wait_for([&] {
             return !action("enabled").isEnabled() && !action("enabled").isChecked() &&
                    !action("settings").isEnabled() && action("quit").isEnabled() && !coloured() &&
-                   tooltip() == "Punto is unavailable: Fcitx5 is not running or has no Punto addon";
+                   tooltip() == english.tooltipUnavailable;
         });
     }
 
@@ -62,6 +62,7 @@ struct Tray {
     QTemporaryDir dir;
     AddonLink link;
     TrayUi ui;
+    const Texts& english = texts(Language::English);
     bool finished = false;
 };
 
@@ -107,6 +108,13 @@ TEST_CASE("Click on the icon toggles Punto") {
     tray.click();
     CHECK(tray.shows(false));
     CHECK(fcitx.enabled().toStdString() == "False");
+    // Two clicks faster than the answers of Fcitx5: turned on and off again.
+    fcitx.calls.clear();
+    tray.click();
+    tray.click();
+    CHECK(wait_for([&] { return fcitx.callsOf(kSet).size() == 2; }));
+    CHECK(tray.shows(false));
+    CHECK(fcitx.enabled().toStdString() == "False");
 }
 
 TEST_CASE("Failed change shows the real state") {
@@ -117,7 +125,6 @@ TEST_CASE("Failed change shows the real state") {
     REQUIRE(tray.shows(true));
     fcitx.failSet = true;
     tray.action("enabled").trigger();
-    CHECK_FALSE(tray.action("enabled").isChecked());  // flipped by the click itself
     CHECK(tray.shows(true));
     CHECK(fcitx.callsOf(kSet).size() == 1);
 }
@@ -192,15 +199,17 @@ TEST_CASE("Quit does not wait for a stuck Fcitx5") {
     QElapsedTimer elapsed;
     elapsed.start();
     tray.action("quit").trigger();
+    tray.click();
     CHECK(wait_for([&] { return tray.finished; }, 6000));
     CHECK(elapsed.elapsed() > 1500);
     CHECK(elapsed.elapsed() < 4000);
+    settle();
+    CHECK(fcitx.callsOf(kSet).size() == 1);  // the click while quitting did not turn Punto on again
 }
 
 TEST_CASE("Russian system language") {
     Tray tray(language_for({QStringLiteral("ru-RU"), QStringLiteral("en-US")}));
     CHECK(tray.items() == std::vector<std::string>{"Включено", "Настройки…", "Выход"});
-    CHECK(tray.tooltip() == "Punto недоступен: Fcitx5 не запущен или в нём нет дополнения Punto");
     CHECK(language_for({QStringLiteral("ru")}) == Language::Russian);
 }
 

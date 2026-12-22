@@ -96,6 +96,36 @@ TEST_CASE("Change made in the Fcitx5 settings is shown") {
     }
 }
 
+TEST_CASE("Failed turning on at start is repeated when Fcitx5 returns") {
+    FakeFcitx fcitx(QStringLiteral("False"));
+    REQUIRE(fcitx.join());
+    fcitx.failSet = true;
+    Link tray;
+    tray.link.start();
+    const auto writes = [&] { return fcitx.callsOf(QStringLiteral("SetConfig")).size(); };
+    CHECK(wait_for([&] { return writes() == 1; }));
+    settle();
+    tray.link.refresh();
+    settle();
+    CHECK(writes() == 1);  // not again and again while Fcitx5 refuses
+    CHECK(tray.state == State::Off);
+
+    fcitx.leave();
+    CHECK(tray.reaches(State::Unavailable));
+    fcitx.failSet = false;
+    SECTION("the start still turns Punto on") {
+        REQUIRE(fcitx.join());
+        CHECK(tray.reaches(State::On));
+    }
+    SECTION("unless the user has chosen the state since") {
+        tray.link.setEnabled(false);
+        REQUIRE(fcitx.join());
+        CHECK(tray.reaches(State::Off));
+        settle();
+        CHECK(fcitx.enabled().toStdString() == "False");
+    }
+}
+
 TEST_CASE("Late answer is ignored") {
     FakeFcitx fcitx;
     REQUIRE(fcitx.join());
@@ -127,11 +157,13 @@ TEST_CASE("Settings directory created later is watched") {
     Link tray(QStringLiteral("/fcitx5/conf"));
     tray.link.start();
     CHECK(tray.reaches(State::On));
-    REQUIRE(QDir().mkpath(tray.confDir));
-    tray.state.reset();
-    tray.link.refresh();
-    CHECK(tray.reaches(State::On));
+    // The first change ever saved creates the directory; the next one finds it.
     fcitx.setEnabled(QStringLiteral("False"));
+    REQUIRE(QDir().mkpath(tray.confDir));
     tray.saveConf();
     CHECK(tray.reaches(State::Off));
+    settle();
+    fcitx.setEnabled(QStringLiteral("True"));
+    tray.saveConf();
+    CHECK(tray.reaches(State::On));
 }
