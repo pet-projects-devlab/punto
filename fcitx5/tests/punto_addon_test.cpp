@@ -16,6 +16,7 @@
 #include <fcitx/inputmethodgroup.h>
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/instance.h>
+#include <clipboard_public.h>
 #include <testfrontend_public.h>
 #if __has_include(<fcitx-utils/standardpaths.h>)
 #include <fcitx-utils/standardpaths.h>
@@ -44,14 +45,26 @@ fcitx::Key key_with_code(fcitx::KeySym sym) {
     static const int codes[] = {24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 38, 39, 40,
                                 41, 42, 43, 44, 45, 46, 52, 53, 54, 55, 56, 57, 58};
     int code = 0;
-    if (sym == FcitxKey_Pause) {
+    if (sym == FcitxKey_Pause || sym == FcitxKey_Break) {
         code = 127;
+    } else if (sym == FcitxKey_Shift_L) {
+        code = 50;
+    } else if (sym == FcitxKey_Control_L) {
+        code = 37;
+    } else if (sym == FcitxKey_Alt_L) {
+        code = 64;
     } else if (sym == FcitxKey_F12) {
         code = 96;
     } else if (const auto pos = letters.find(static_cast<char>(sym)); pos != std::string::npos) {
         code = codes[pos];
     }
     return fcitx::Key(sym, fcitx::KeyStates(), code);
+}
+
+// The key `sym` pressed while the modifier key `modifier` is held.
+fcitx::Key with_modifier(fcitx::KeySym modifier, fcitx::KeySym sym) {
+    const auto key = key_with_code(sym);
+    return fcitx::Key(sym, fcitx::Key::keySymToStates(modifier), key.code());
 }
 
 // One focused input field of the test frontend inside a running Instance.
@@ -66,14 +79,19 @@ public:
             fcitx::EventType::InputContextForwardKey, fcitx::EventWatcherPhase::Default,
             [this](fcitx::Event& event) {
                 auto& forward = static_cast<fcitx::ForwardKeyEvent&>(event);
+                const auto sym = forward.rawKey().sym();
                 if (!forward.isRelease()) {
-                    events.push_back("forward " + fcitx::Key::keySymToString(forward.rawKey().sym()));
+                    events.push_back("forward " + fcitx::Key::keySymToString(sym));
+                    lastForwardUs = fcitx::now(CLOCK_MONOTONIC);
+                } else if (sym != FcitxKey_BackSpace) {
+                    events.push_back("forward release " + fcitx::Key::keySymToString(sym));
                 }
             });
         commitWatcher_ = instance_.watchEvent(
             fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
             [this](fcitx::Event& event) {
                 events.push_back("commit " + static_cast<fcitx::CommitStringEvent&>(event).text());
+                lastCommitUs = fcitx::now(CLOCK_MONOTONIC);
             });
     }
 
@@ -82,25 +100,58 @@ public:
     // nobody consumed reaches the application after those events and is recorded as `key <name>`.
     // Returns whether the press was consumed.
     bool press(const fcitx::Key& key) {
-        bool consumed = false;
-        {
-            std::optional<fcitx::InputContextEventBlocker> blocker;
-            if (lateDelivery) {
-                blocker.emplace(ic_);
-            }
-            consumed = frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, false);
-        }
+        const bool consumed = pressOnly(key);
+        send(key, true);
+        return consumed;
+    }
+
+    // Presses `key` without releasing it, as a held key does.
+    bool pressOnly(const fcitx::Key& key) {
+        const bool consumed = send(key, false);
         if (!consumed) {
             events.push_back("key " + fcitx::Key::keySymToString(key.sym()));
         }
-        {
-            std::optional<fcitx::InputContextEventBlocker> blocker;
-            if (lateDelivery) {
-                blocker.emplace(ic_);
-            }
-            frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, true);
-        }
         return consumed;
+    }
+
+    // Presses the modifier key `modifier` and keeps it held; not recorded in `events`.
+    void hold(fcitx::KeySym modifier) { send(key_with_code(modifier), false); }
+
+    // Releases the modifier key `modifier`; as in a real session, its own state is still set.
+    void release(fcitx::KeySym modifier) {
+        const auto key = key_with_code(modifier);
+        send(fcitx::Key(modifier, fcitx::Key::keySymToStates(modifier), key.code()), true);
+    }
+
+    // Presses `sym` with the modifier key `modifier` held around it.
+    bool pressWith(fcitx::KeySym modifier, fcitx::KeySym sym) {
+        hold(modifier);
+        const bool consumed = press(with_modifier(modifier, sym));
+        release(modifier);
+        return consumed;
+    }
+
+    // The field reports the ASCII text `text` with everything between `anchor` and `cursor` selected.
+    void report(const std::string& text, unsigned int anchor, unsigned int cursor) {
+        ic_->setCapabilityFlags(ic_->capabilityFlags() | fcitx::CapabilityFlag::SurroundingText);
+        ic_->surroundingText().setText(text, cursor, anchor);
+        ic_->updateSurroundingText();
+    }
+
+    // The field reports the ASCII text `selected`, all of it selected.
+    void reportSelected(const std::string& selected) {
+        report(selected, 0, static_cast<unsigned int>(selected.size()));
+    }
+
+    // The field reports text with nothing selected.
+    void reportNothingSelected() { report("text", 4, 4); }
+
+    // The primary selection stored in the clipboard module.
+    void setPrimary(const std::string& text) {
+        instance_.addonManager().addon("clipboard")->call<fcitx::IClipboard::setPrimary>("", text);
+    }
+    std::string primary() {
+        return instance_.addonManager().addon("clipboard")->call<fcitx::IClipboard::primary>(ic_);
     }
 
     // Presses the keys of `ascii` (Latin keysyms equal their ASCII codes).
@@ -124,7 +175,20 @@ public:
     // Forwarded key presses, committed texts and keys that reached the application, in order.
     std::vector<std::string> events;
 
+    // When the last key was forwarded and the last text was committed.
+    std::uint64_t lastForwardUs = 0;
+    std::uint64_t lastCommitUs = 0;
+
 private:
+    // Sends one key event; returns whether it was consumed.
+    bool send(const fcitx::Key& key, bool isRelease) {
+        std::optional<fcitx::InputContextEventBlocker> blocker;
+        if (lateDelivery) {
+            blocker.emplace(ic_);
+        }
+        return frontend_.call<fcitx::ITestFrontend::sendKeyEvent>(uuid_, key, isRelease);
+    }
+
     fcitx::Instance& instance_;
     fcitx::AddonInstance& frontend_;
     fcitx::ICUUID uuid_{};
@@ -177,8 +241,10 @@ private:
 // Starts an Instance with the addon, sets the group to `keyboard-us`, `keyboard-ru`,
 // `punto-test-other`, creates a focused field and runs `steps` one after another inside the event
 // loop, kStepGapUs apart. `savedText` is the text of the saved
-// `conf/punto.conf` that Fcitx5 finds when it starts.
-void run(const std::vector<Step>& steps, const std::optional<std::string>& savedText = std::nullopt) {
+// `conf/punto.conf` that Fcitx5 finds when it starts; without `clipboard` the clipboard module is not
+// loaded.
+void run(const std::vector<Step>& steps, const std::optional<std::string>& savedText = std::nullopt,
+         bool clipboard = true) {
     std::optional<SavedConfig> configDir;
     if (savedText) {
         configDir.emplace(*savedText);
@@ -187,8 +253,11 @@ void run(const std::vector<Step>& steps, const std::optional<std::string>& saved
     }
     char arg0[] = "punto_fcitx5_tests";
     char arg1[] = "--disable=all";
-    char arg2[] = "--enable=testfrontend,testui,puntotestim,punto";
-    char* argv[] = {arg0, arg1, arg2};
+    std::string arg2 = "--enable=testfrontend,testui,puntotestim,punto";
+    if (clipboard) {
+        arg2 += ",clipboard";
+    }
+    char* argv[] = {arg0, arg1, arg2.data()};
     fcitx::Instance instance(3, argv);
     instance.addonManager().registerDefaultLoader(nullptr);
     fcitx::EventDispatcher dispatcher;

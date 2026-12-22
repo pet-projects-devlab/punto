@@ -14,6 +14,7 @@ BuildRequires:  gcc-c++
 BuildRequires:  cmake(Fcitx5Core)
 BuildRequires:  cmake(Fcitx5Config)
 BuildRequires:  cmake(Fcitx5Utils)
+BuildRequires:  cmake(Fcitx5ModuleClipboard)
 BuildRequires:  cmake(Fcitx5ModuleTestFrontend)
 # The test modules themselves (libtestfrontend.so, libtestui.so) are in the runtime package.
 BuildRequires:  fcitx5
