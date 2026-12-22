@@ -16,6 +16,14 @@ add_executable(punto_tray src/main.cpp)
 target_link_libraries(punto_tray PRIVATE punto_tray_lib punto_warnings)
 set_target_properties(punto_tray PROPERTIES OUTPUT_NAME punto AUTOMOC ON)
 
+include(GNUInstallDirs)
+install(TARGETS punto_tray DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/punto.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/punto.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+# Starts the tray at login; /etc for the prefix /usr.
+install(FILES data/punto-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart
+    RENAME punto.desktop)
+
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

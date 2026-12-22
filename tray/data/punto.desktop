@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Punto
+Comment=Convert text typed in the wrong keyboard layout
+Comment[ru]=Исправление текста, набранного не в той раскладке
+Exec=punto
+Icon=punto
+Categories=Utility;
