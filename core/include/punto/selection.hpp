@@ -6,11 +6,12 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace punto {
 
 // What a hotkey does with the selected text.
-enum class SelectionAction { Convert, InvertCase, Transliterate };
+enum class SelectionAction { Convert, InvertCase, Transliterate, NumberToWords };
 
 // What the adapter knows about the focused field when a selection hotkey is pressed: the text the field
 // reports with its cursor and anchor in code points (empty when nothing is reported) and the primary
@@ -55,9 +56,10 @@ public:
     void end_undo();
 
     // Returns the command for `action`; `current` is the active layout, if it is one the core knows.
-    // std::nullopt when there is nothing to do.
+    // `decimal_separator` is the one numbers are read with. std::nullopt when there is nothing to do.
     [[nodiscard]] std::optional<SelectionCommand> request(SelectionAction action, const FieldState& field,
-                                                          std::optional<Layout> current);
+                                                          std::optional<Layout> current,
+                                                          std::string_view decimal_separator = ".");
 
 private:
     // The undo of the last replacement and the action that repeats it.

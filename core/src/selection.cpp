@@ -104,7 +104,8 @@ std::optional<std::string> Selection::selected_text(const FieldState& field) con
 }
 
 std::optional<SelectionCommand> Selection::request(SelectionAction action, const FieldState& field,
-                                                   std::optional<Layout> current) {
+                                                   std::optional<Layout> current,
+                                                   std::string_view /*decimal_separator*/) {
     const auto undo = std::exchange(undo_, std::nullopt);
     auto text = selected_text(field);
     if (!text) {
@@ -126,6 +127,8 @@ std::optional<SelectionCommand> Selection::request(SelectionAction action, const
             return replace(action, selected, invert_case(selected), std::nullopt, current);
         case SelectionAction::Transliterate:
             return replace(action, selected, transliterate(selected), std::nullopt, current);
+        case SelectionAction::NumberToWords:
+            return std::nullopt;
     }
     return std::nullopt;
 }

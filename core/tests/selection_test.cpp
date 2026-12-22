@@ -304,9 +304,53 @@ TEST_CASE("LibreOffice is left alone") {
              {SelectionAction::Convert, SelectionAction::InvertCase, SelectionAction::Transliterate}) {
             CHECK_FALSE(selection.request(action, field, Layout::Us));
         }
+        field.primary = "247";
+        CHECK_FALSE(selection.request(SelectionAction::NumberToWords, field, Layout::Us));
     }
     Selection selection;
     auto field = with_primary("ghbdtn");
     field.program = "org.kde.kate";
     CHECK(converted(selection, field) == "привет");
+}
+
+TEST_CASE("Selected amount becomes words in the language of the layout") {
+    struct Case {
+        std::string selected;
+        std::string separator;
+        Layout layout;
+        std::string expected;
+    };
+    for (const auto& [selected, separator, layout, expected] :
+         {Case{"247-23", ".", Layout::Ru, "Двести сорок семь рублей 23 копейки"},
+          Case{"247-23", ".", Layout::Us, "Two hundred forty-seven dollars 23 cents"},
+          Case{"247,23", ",", Layout::Ru, "Двести сорок семь рублей 23 копейки"}}) {
+        CAPTURE(selected, separator);
+        Selection selection;
+        const auto command =
+            selection.request(SelectionAction::NumberToWords, selected_in("aa ", selected, " zz"), layout, separator);
+        REQUIRE(command);
+        CHECK(command->erase == 0);
+        CHECK(command->insert == expected);
+        CHECK_FALSE(command->switch_to);
+    }
+}
+
+TEST_CASE("Number action without a language returns nothing") {
+    Selection selection;
+    CHECK_FALSE(selection.request(SelectionAction::NumberToWords, selected_in("", "247", ""), std::nullopt));
+}
+
+TEST_CASE("Unreadable selection returns nothing") {
+    Selection selection;
+    CHECK_FALSE(selection.request(SelectionAction::NumberToWords, with_primary("Итого 247"), Layout::Ru));
+}
+
+TEST_CASE("Same action again restores the number") {
+    Selection selection;
+    REQUIRE(selection.request(SelectionAction::NumberToWords, selected_in("", "247-23", ""), Layout::Ru));
+    const auto undo = selection.request(SelectionAction::NumberToWords, with_primary(""), Layout::Ru);
+    REQUIRE(undo);
+    CHECK(undo->erase == 35);
+    CHECK(undo->insert == "247-23");
+    CHECK_FALSE(undo->switch_to);
 }
