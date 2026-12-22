@@ -18,6 +18,8 @@
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx/inputcontext.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -84,7 +86,14 @@ private:
 
     // The selection action whose hotkey is `key`.
     std::optional<SelectionAction> selectionAction(const fcitx::Key& key) const;
-    void runSelectionAction(fcitx::InputContext* ic, SelectionAction action);
+    void runSelectionAction(fcitx::InputContext* ic, SelectionAction action, bool modifierHeld);
+    // An undo waits until the modifiers of its hotkey are released.
+    void onKeyRelease(const fcitx::Key& key);
+    void runWaitingUndo();
+    void cancelUndo();
+    // Erases `erase` characters left of the cursor and commits `insert` after `delayUs`.
+    void replaceTyped(fcitx::InputContext* ic, std::size_t erase, const std::string& insert,
+                      std::uint64_t delayUs);
     // What is known about the field `ic` now.
     FieldState fieldState(fcitx::InputContext* ic);
 
@@ -96,7 +105,7 @@ private:
     // Commits `text` in pieces the application accepts and remembers them as own commits.
     void commitText(fcitx::InputContext* ic, const std::string& text);
     void switchLayout(fcitx::InputContext* ic, Layout layout);
-    // Commits the converted text waiting for its timer, if any.
+    // Commits the text waiting for its timer, if any.
     void flushPendingCommit();
 
     fcitx::Instance* instance_;
@@ -131,6 +140,15 @@ private:
     std::unique_ptr<fcitx::EventSourceTime> commitTimer_;
     fcitx::TrackableObjectReference<fcitx::InputContext> pendingField_;
     std::string pendingText_;
+    // The undo waiting for the release of the modifiers: its field, action and command, and the timer
+    // that starts it after the release.
+    struct WaitingUndo {
+        fcitx::TrackableObjectReference<fcitx::InputContext> field;
+        SelectionAction action;
+        SelectionCommand command;
+    };
+    std::optional<WaitingUndo> waitingUndo_;
+    std::unique_ptr<fcitx::EventSourceTime> undoTimer_;
     std::vector<std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>>> watchers_;
 };
 

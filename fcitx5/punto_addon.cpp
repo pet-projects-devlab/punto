@@ -24,6 +24,11 @@ constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
 // Delay of the commit after the forwarded BackSpaces.
 constexpr std::uint64_t kCommitDelayUs = 30'000;
+// Time an application gets for each BackSpace of an undo before the original text follows.
+constexpr std::uint64_t kUndoDelayPerCharacterUs = 1000;
+// The application sees the release of a modifier only after Fcitx5: BackSpaces sent at once would still
+// be taken for, say, Ctrl+BackSpace.
+constexpr std::uint64_t kModifierReleaseDelayUs = 30'000;
 // Longest text committed at once.
 constexpr std::size_t kMaxCommitBytes = 1900;
 // Timer accuracy: 0 would mean the sd-event default of 250 ms, letting the commit slip far past 30 ms.
@@ -63,6 +68,12 @@ std::size_t piece_length(std::string_view text) {
     return length;
 }
 
+// Whether a modifier that would change the meaning of a forwarded BackSpace is held.
+bool modifier_held(fcitx::KeyStates states) {
+    return states.testAny(fcitx::KeyStates{fcitx::KeyState::Ctrl, fcitx::KeyState::Alt, fcitx::KeyState::Shift,
+                                           fcitx::KeyState::Super, fcitx::KeyState::Super2});
+}
+
 KeyInput key_input(const fcitx::Key& key) {
     const auto states = key.states();
     return KeyInput{static_cast<std::uint32_t>(key.sym()), states.test(fcitx::KeyState::Ctrl),
@@ -81,6 +92,13 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
             return true;
         });
     commitTimer_->setEnabled(false);
+    undoTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kModifierReleaseDelayUs, kTimerAccuracyUs,
+        [this](fcitx::EventSourceTime*, std::uint64_t) {
+            guarded([&] { runWaitingUndo(); });
+            return true;
+        });
+    undoTimer_->setEnabled(false);
     reloadConfig();
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
@@ -129,6 +147,7 @@ void PuntoAddon::reloadConfig() {
 }
 
 void PuntoAddon::applyConfig() {
+    cancelUndo();
     selection_.end_undo();
     clearPrimary();
     heldCode_ = 0;
@@ -143,6 +162,7 @@ void PuntoAddon::applyConfig() {
 
 void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     if (event.isRelease()) {
+        onKeyRelease(event.rawKey());
         return;
     }
     // Own commits of the previous key were delivered when its event blocker ended, and timer commits
@@ -160,16 +180,22 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     heldCode_ = 0;
     // A key pressed before the delayed commit gets the converted text in front of it.
     flushPendingCommit();
+    const auto action = selectionAction(event.key());
+    if (waitingUndo_ && action != waitingUndo_->action) {
+        cancelUndo();
+    }
     if (event.key().checkKeyList(*config_.convertKeys)) {
         event.filterAndAccept();
         selection_.end_undo();
         convert(event.inputContext());
         return;
     }
-    if (const auto action = selectionAction(event.key())) {
+    if (action) {
         event.filterAndAccept();
         heldCode_ = event.rawKey().code();
-        runSelectionAction(event.inputContext(), *action);
+        if (!waitingUndo_) {
+            runSelectionAction(event.inputContext(), *action, modifier_held(event.rawKey().states()));
+        }
         return;
     }
     const auto input = key_input(event.key());
@@ -232,6 +258,7 @@ void PuntoAddon::onReset() {
     }
     session_.reset();
     lastKeyText_.clear();
+    cancelUndo();
     selection_.end_undo();
 }
 
@@ -293,10 +320,17 @@ void PuntoAddon::clearPrimary() {
     }
 }
 
-void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction action) {
+void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction action, bool modifierHeld) {
     const auto field = fieldState(ic);
-    const auto command = selection_.request(action, field, layout_of(instance_->inputMethod(ic)));
-    if (!command || command->erase > 0) {
+    auto command = selection_.request(action, field, layout_of(instance_->inputMethod(ic)));
+    if (!command) {
+        return;
+    }
+    if (command->erase > 0) {
+        waitingUndo_ = WaitingUndo{ic->watch(), action, std::move(*command)};
+        if (!modifierHeld) {
+            runWaitingUndo();
+        }
         return;
     }
     commitText(ic, command->insert);
@@ -305,6 +339,37 @@ void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction act
     }
     session_.reset();
     clearPrimary();
+}
+
+void PuntoAddon::onKeyRelease(const fcitx::Key& key) {
+    // The state of a release still has the released modifier itself.
+    if (waitingUndo_ && !undoTimer_->isEnabled() &&
+        !modifier_held(key.states().unset(fcitx::Key::keySymToStates(key.sym())))) {
+        undoTimer_->setTime(fcitx::now(CLOCK_MONOTONIC) + kModifierReleaseDelayUs);
+        undoTimer_->setOneShot();
+    }
+}
+
+void PuntoAddon::runWaitingUndo() {
+    undoTimer_->setEnabled(false);
+    const auto undo = std::exchange(waitingUndo_, std::nullopt);
+    auto* ic = undo ? undo->field.get() : nullptr;
+    if (ic == nullptr) {
+        return;
+    }
+    const auto& command = undo->command;
+    replaceTyped(ic, command.erase, command.insert,
+                 kCommitDelayUs + command.erase * kUndoDelayPerCharacterUs);
+    if (command.switch_to) {
+        switchLayout(ic, *command.switch_to);
+    }
+    session_.reset();
+    clearPrimary();
+}
+
+void PuntoAddon::cancelUndo() {
+    undoTimer_->setEnabled(false);
+    waitingUndo_.reset();
 }
 
 void PuntoAddon::convert(fcitx::InputContext* ic) {
@@ -316,19 +381,24 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
     if (command.erase > 0) {
         clearPrimary();
     }
+    replaceTyped(ic, command.erase, command.insert, kCommitDelayUs);
+    switchLayout(ic, command.switch_to);
+}
+
+void PuntoAddon::replaceTyped(fcitx::InputContext* ic, std::size_t erase, const std::string& insert,
+                              std::uint64_t delayUs) {
     // BackSpace with its X11 keycode: XIM clients look keys up by keycode.
     const fcitx::Key backspace(FcitxKey_BackSpace, fcitx::KeyStates(), kBackSpaceCode);
-    for (std::size_t i = 0; i < command.erase; ++i) {
+    for (std::size_t i = 0; i < erase; ++i) {
         ic->forwardKey(backspace, false);
         ic->forwardKey(backspace, true);
     }
-    if (!command.insert.empty()) {
+    if (!insert.empty()) {
         pendingField_ = ic->watch();
-        pendingText_ = command.insert;
-        commitTimer_->setTime(fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs);
+        pendingText_ = insert;
+        commitTimer_->setTime(fcitx::now(CLOCK_MONOTONIC) + delayUs);
         commitTimer_->setOneShot();
     }
-    switchLayout(ic, command.switch_to);
 }
 
 void PuntoAddon::switchLayout(fcitx::InputContext* ic, Layout layout) {
