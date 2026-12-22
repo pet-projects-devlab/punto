@@ -48,6 +48,8 @@ fcitx::Key key_with_code(fcitx::KeySym sym) {
     int code = 0;
     if (sym == FcitxKey_Pause || sym == FcitxKey_Break) {
         code = 127;
+    } else if (sym == FcitxKey_Left) {
+        code = 113;
     } else if (sym == FcitxKey_Shift_L) {
         code = 50;
     } else if (sym == FcitxKey_Control_L) {
@@ -298,6 +300,14 @@ std::vector<std::string> backspaces_then(std::size_t count, const std::string& c
     std::vector<std::string> events(count, "forward BackSpace");
     events.push_back("commit " + commit);
     return events;
+}
+
+// Converts the selection `text`, after which nothing is selected, and starts recording events anew.
+void convert_selection(Field& field, const std::string& text) {
+    field.reportSelected(text);
+    field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+    field.reportNothingSelected();
+    field.events.clear();
 }
 
 // Changes one option of the addon.
@@ -993,4 +1003,119 @@ TEST_CASE("Stored copy is kept while off") {
     CHECK(afterKey == "ghbdtn");
     CHECK(afterCommit == "ghbdtn");
     CHECK(afterFocus == "ghbdtn");
+}
+
+TEST_CASE("Undo waits for the modifier release") {
+    std::vector<std::string> whileHeld;
+    std::vector<std::string> atRelease;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             convert_selection(field, "ghbdtn");
+             const auto shiftPause = with_modifier(FcitxKey_Shift_L, FcitxKey_Pause);
+             field.hold(FcitxKey_Shift_L);
+             field.pressOnly(shiftPause);
+             field.pressOnly(repeated(shiftPause));
+             field.press(repeated(shiftPause));
+             field.press(shiftPause);  // pressed again while waiting
+         },
+         [&](fcitx::Instance&, Field& field) {
+             whileHeld = field.events;
+             field.release(FcitxKey_Shift_L);
+             atRelease = field.events;
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(whileHeld.empty());
+    CHECK(atRelease.empty());
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Undo without modifiers starts at once") {
+    std::vector<std::string> atOnce;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_option(instance, "ConvertSelectionKeys/0", "F12");
+             field.reportSelected("ghbdtn");
+             field.press(key_with_code(FcitxKey_F12));
+             field.reportNothingSelected();
+             field.events.clear();
+             // Held: the repeated press must not bring the text before the BackSpaces take effect.
+             field.pressOnly(key_with_code(FcitxKey_F12));
+             field.press(repeated(key_with_code(FcitxKey_F12)));
+             atOnce = field.events;
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(atOnce == std::vector<std::string>(6, "forward BackSpace"));
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+}
+
+TEST_CASE("Key press cancels a waiting undo") {
+    struct Case {
+        const char* name;
+        Step cancel;
+        std::vector<std::string> expected;
+    };
+    const std::vector<Case> cases{
+        {"key press", [](fcitx::Instance&, Field& field) { field.press(key_with_code(FcitxKey_Left)); }, {"key Left"}},
+        {"field reset", [](fcitx::Instance&, Field& field) { field.ic().reset(); }, {}},
+        {"turning off", [](fcitx::Instance& instance, Field&) { set_enabled(instance, false); }, {}},
+    };
+    for (const auto& [name, cancel, expected] : cases) {
+        std::vector<std::string> beforeRelease;
+        std::vector<std::string> beforeTimer;
+        run({[&](fcitx::Instance&, Field& field) {
+                 convert_selection(field, "ghbdtn");
+                 field.hold(FcitxKey_Shift_L);
+                 field.press(with_modifier(FcitxKey_Shift_L, FcitxKey_Pause));
+             },
+             cancel, [&](fcitx::Instance&, Field& field) { field.release(FcitxKey_Shift_L); },
+             [&](fcitx::Instance& instance, Field& field) {
+                 beforeRelease = field.events;
+                 // The same within the 30 ms after the release.
+                 set_enabled(instance, true);
+                 convert_selection(field, "ghbdtn");
+                 field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+                 cancel(instance, field);
+             },
+             [&](fcitx::Instance&, Field& field) { beforeTimer = field.events; }});
+        CAPTURE(name);
+        CHECK(beforeRelease == expected);
+        CHECK(beforeTimer == expected);
+    }
+}
+
+TEST_CASE("Focus change cancels a waiting undo") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+             convert_selection(field, "ghbdtn");
+             field.hold(FcitxKey_Shift_L);
+             field.press(with_modifier(FcitxKey_Shift_L, FcitxKey_Pause));
+             field.ic().focusOut();
+             field.release(FcitxKey_Shift_L);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events.empty());
+}
+
+TEST_CASE("Long undo gives the application more time") {
+    const std::string original(200, 'f');
+    std::vector<std::string> events;
+    std::uint64_t delayUs = 0;
+    const Step wait = [](fcitx::Instance&, Field&) {};
+    run({[&](fcitx::Instance&, Field& field) {
+             convert_selection(field, original);
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         wait, wait, wait,
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             delayUs = field.lastCommitUs - field.lastForwardUs;
+         }});
+    CHECK(events == backspaces_then(200, original));
+    CHECK(delayUs >= 230'000);
+    CHECK(delayUs < 1'000'000);
 }
