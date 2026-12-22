@@ -18,6 +18,9 @@ BuildRequires:  cmake(Fcitx5ModuleClipboard)
 BuildRequires:  cmake(Fcitx5ModuleTestFrontend)
 # The test modules themselves (libtestfrontend.so, libtestui.so) are in the runtime package.
 BuildRequires:  fcitx5
+BuildRequires:  cmake(Qt6Widgets) >= 6.4
+BuildRequires:  cmake(Qt6DBus) >= 6.4
+BuildRequires:  /usr/bin/dbus-run-session
 BuildRequires:  cmake(Catch2) >= 3
 Requires:       fcitx5
 
@@ -25,11 +28,22 @@ Requires:       fcitx5
 Punto converts the last word typed in the wrong keyboard layout (Russian and English) on a hotkey and
 switches the keyboard layout, with undo.
 
+%package -n punto
+Summary:        Tray program for the keyboard layout converter Punto
+# The exact version: both packages are built together, and the tray relies on the addon's options.
+Requires:       %{name}%{?_isa} = %{version}-%{release}
+Requires:       fcitx5-configtool
+Requires:       hicolor-icon-theme
+
+%description -n punto
+Punto converts text typed in the wrong keyboard layout (Russian and English) on a hotkey. This package
+adds a tray icon that turns the Fcitx5 addon on and off and opens its settings.
+
 %prep
 %autosetup
 
 %build
-%cmake
+%cmake -DPUNTO_TRAY=ON
 %cmake_build
 
 %install
@@ -41,10 +55,20 @@ switches the keyboard layout, with undo.
 %post
 echo "fcitx5-punto: restart Fcitx5 (fcitx5 -r) or log out and in again so that Punto is loaded."
 
+%post -n punto
+echo "punto: log out and in again, or start Punto from the application menu."
+
 %files
 %license LICENSE
 %{_libdir}/fcitx5/libpunto.so
 %{_datadir}/fcitx5/addon/punto.conf
+
+%files -n punto
+%license LICENSE
+%{_bindir}/punto
+%{_datadir}/applications/punto.desktop
+%{_datadir}/icons/hicolor/scalable/apps/punto.svg
+%config(noreplace) %{_sysconfdir}/xdg/autostart/punto.desktop
 
 %changelog
 * Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.2.0-1
