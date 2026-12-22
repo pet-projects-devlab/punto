@@ -26,6 +26,12 @@ BuildRequires:  dbus-1-daemon
 %else
 BuildRequires:  dbus-daemon
 %endif
+# The glibc locale sources: the decimal separator test builds a Russian locale from them.
+%if 0%{?suse_version}
+BuildRequires:  glibc-i18ndata
+%else
+BuildRequires:  glibc-locale-source
+%endif
 BuildRequires:  cmake(Catch2) >= 3
 Requires:       fcitx5
 

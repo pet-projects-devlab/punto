@@ -10,7 +10,8 @@ Build-Depends: debhelper-compat (= 13),
                fcitx5-modules-dev,
                qt6-base-dev,
                dbus-daemon,
-               catch2
+               catch2,
+               locales <!nocheck>
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
 

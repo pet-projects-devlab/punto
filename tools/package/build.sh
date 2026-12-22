@@ -560,6 +560,14 @@ build_target() {
         fail "Package build runs the tests"
         return 1
     fi
+    # CMake leaves this test out when it cannot build a Russian locale, so its own result is required.
+    local locale_test="Decimal separator comes from the locale"
+    if grep -qE "$locale_test \.+ +Passed" "$work/build.log"; then
+        pass "Package build runs the decimal separator test"
+    else
+        fail "Package build runs the decimal separator test (\"$locale_test\" did not run: are the glibc locale sources among the build dependencies?)"
+        return 1
+    fi
 
     # Both containers always run, so that one run reports every failed check.
     local failed=0
