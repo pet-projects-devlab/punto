@@ -17,6 +17,11 @@
 #include <fcitx/inputmethodmanager.h>
 #include <fcitx/instance.h>
 #include <testfrontend_public.h>
+#if __has_include(<fcitx-utils/standardpaths.h>)
+#include <fcitx-utils/standardpaths.h>
+#else
+#include <fcitx-utils/standardpath.h>
+#endif
 
 #include <cstdint>
 #include <cstdlib>
@@ -134,8 +139,14 @@ using Step = std::function<void(fcitx::Instance&, Field&)>;
 // happened when the next step starts.
 constexpr std::uint64_t kStepGapUs = 100'000;
 
-// A temporary configuration directory of Fcitx5 holding only `conf/punto.conf`. It must exist before
-// setupTestingEnvironment(): newer Fcitx5 reads the search paths there once, without the user's directory.
+#if __has_include(<fcitx-utils/standardpaths.h>)
+using FcitxPaths = fcitx::StandardPaths;
+#else
+using FcitxPaths = fcitx::StandardPath;
+#endif
+
+// A test environment whose user configuration directory holds only `conf/punto.conf`. It replaces
+// setupTestingEnvironment(), after which newer Fcitx5 finds no saved configuration at all.
 class SavedConfig {
 public:
     explicit SavedConfig(const std::string& puntoConf) {
@@ -144,7 +155,13 @@ public:
         dir_ = path;
         std::filesystem::create_directory(dir_ / "conf");
         std::ofstream(dir_ / "conf" / "punto.conf") << puntoConf;
-        setenv("FCITX_CONFIG_DIRS", dir_.c_str(), 1);
+        const std::filesystem::path addonDir(FcitxPaths::fcitxPath("addondir"));
+        const std::filesystem::path testingDir(FcitxPaths::fcitxPath("pkgdatadir", "testing"));
+        setenv("SKIP_FCITX_PATH", "1", 1);
+        setenv("FCITX_CONFIG_HOME", dir_.c_str(), 1);
+        setenv("FCITX_DATA_HOME", dir_.c_str(), 1);
+        setenv("FCITX_ADDON_DIRS", (PUNTO_ADDON_DIR ":" PUNTO_TESTIM_DIR ":" + addonDir.string()).c_str(), 1);
+        setenv("FCITX_DATA_DIRS", (PUNTO_TEST_DATA_DIR ":" + testingDir.string()).c_str(), 1);
     }
     ~SavedConfig() {
         std::error_code ignored;
@@ -165,8 +182,9 @@ void run(const std::vector<Step>& steps, const std::optional<std::string>& saved
     std::optional<SavedConfig> configDir;
     if (savedText) {
         configDir.emplace(*savedText);
+    } else {
+        fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
     }
-    fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
     char arg0[] = "punto_fcitx5_tests";
     char arg1[] = "--disable=all";
     char arg2[] = "--enable=testfrontend,testui,puntotestim,punto";
