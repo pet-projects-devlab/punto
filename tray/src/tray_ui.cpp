@@ -10,6 +10,9 @@ TrayUi::TrayUi(AddonLink& link, Language language) : link_(link), texts_(texts(l
     enabled_ = menu_.addAction(texts_.enabled);
     enabled_->setObjectName(QStringLiteral("enabled"));
     enabled_->setCheckable(true);
+    exclude_ = menu_.addAction(QString());
+    exclude_->setObjectName(QStringLiteral("exclude"));
+    exclude_->setCheckable(true);
     settings_ = menu_.addAction(texts_.settings);
     settings_->setObjectName(QStringLiteral("settings"));
     menu_.addSeparator();

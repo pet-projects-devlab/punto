@@ -9,6 +9,8 @@ enum class Language { English, Russian };
 
 struct Texts {
     QString enabled;
+    QString exclude;  // %1 is the program
+    QString excludeUnknown;
     QString settings;
     QString quit;
     QString tooltipOn;

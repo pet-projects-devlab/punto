@@ -11,6 +11,8 @@ Language language_for(const QStringList& uiLanguages) {
 const Texts& texts(Language language) {
     static const Texts english{
         QStringLiteral("Enabled"),
+        QStringLiteral("Do not work in %1"),
+        QStringLiteral("Do not work in the last program"),
         QStringLiteral("Settings…"),
         QStringLiteral("Quit"),
         QStringLiteral("Punto is on"),
@@ -19,6 +21,8 @@ const Texts& texts(Language language) {
     };
     static const Texts russian{
         QStringLiteral("Включено"),
+        QStringLiteral("Не работать в %1"),
+        QStringLiteral("Не работать в последней программе"),
         QStringLiteral("Настройки…"),
         QStringLiteral("Выход"),
         QStringLiteral("Punto включён"),

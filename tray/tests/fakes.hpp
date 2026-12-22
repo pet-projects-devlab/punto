@@ -160,10 +160,17 @@ public:
     QString enabled() const { return config.value(QStringLiteral("Enabled")).toString(); }
     void setEnabled(const QString& value) { config[QStringLiteral("Enabled")] = value; }
 
-    QList<Call> callsOf(const QString& member) const {
+    // The last used program and whether it is excluded, on the path `program` of the addon.
+    QString program;
+    bool excluded = false;
+    static QString addonUri() { return QStringLiteral("fcitx://config/addon/punto"); }
+    static QString programUri() { return addonUri() + QStringLiteral("/program"); }
+
+    // The calls of `member`, only those for `target` if given.
+    QList<Call> callsOf(const QString& member, const QString& target = {}) const {
         QList<Call> found;
         for (const auto& call : calls) {
-            if (call.member == member) {
+            if (call.member == member && (target.isEmpty() || call.target == target)) {
                 found.append(call);
             }
         }
@@ -173,9 +180,13 @@ public:
     QVariantMap config;
     QList<Call> calls;
     bool failGet = false;      // GetConfig answers with an error
+    bool failProgram = false;  // the addon is an older one without the path `program`
     bool failSet = false;      // SetConfig answers with an error and changes nothing
     bool neverAnswer = false;  // calls are recorded and left without an answer
-    int nextGetDelayMs = 0;    // the next GetConfig answers later, with the values of the time of the call
+    // The next GetConfig, or the next one for the program, answers later, with the values of the time of the
+    // call.
+    int nextGetDelayMs = 0;
+    int nextProgramDelayMs = 0;
 
     QString introspect(const QString&) const override { return {}; }
 
@@ -193,13 +204,18 @@ public:
         if (neverAnswer) {
             return true;
         }
-        const auto addonUri = QStringLiteral("fcitx://config/addon/punto");
+        const bool forProgram = call.target == programUri() && !failProgram;
+        const bool known = call.target == addonUri() || forProgram;
         if (call.member == QStringLiteral("GetConfig")) {
-            const auto answer = failGet || call.target != addonUri
-                                    ? error(message)
-                                    : message.createReply({QVariant::fromValue(QDBusVariant(config)),
-                                                           QVariant::fromValue(description())});
-            const int delay = std::exchange(nextGetDelayMs, 0);
+            const QVariantMap programConfig{
+                {QStringLiteral("Name"), program},
+                {QStringLiteral("Excluded"), excluded ? QStringLiteral("True") : QStringLiteral("False")}};
+            const auto answer =
+                failGet || !known
+                    ? error(message)
+                    : message.createReply({QVariant::fromValue(QDBusVariant(forProgram ? programConfig : config)),
+                                           QVariant::fromValue(description())});
+            const int delay = std::exchange(forProgram ? nextProgramDelayMs : nextGetDelayMs, 0);
             if (delay == 0) {
                 connection.send(answer);
             } else {
@@ -208,8 +224,15 @@ public:
             return true;
         }
         if (call.member == QStringLiteral("SetConfig")) {
-            if (failSet || call.target != addonUri) {
+            if (failSet || !known) {
                 connection.send(error(message));
+                return true;
+            }
+            if (forProgram) {
+                if (call.values.value(QStringLiteral("Name")).toString() == program) {
+                    excluded = call.values.value(QStringLiteral("Excluded")).toString() == QStringLiteral("True");
+                }
+                connection.send(message.createReply());
                 return true;
             }
             for (auto it = call.values.cbegin(); it != call.values.cend(); ++it) {

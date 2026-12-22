@@ -26,6 +26,8 @@ public:
     void start();
     void refresh();
     void setEnabled(bool on);
+    // Excludes `program` or ends that.
+    void setExcluded(const QString& program, bool excluded);
     // Asks Fcitx5 to open its configuration for the addon.
     void openSettings();
     // Turns Punto off for Quit; finished() comes on any answer, after 2 s at the latest. The state cannot be
@@ -35,6 +37,8 @@ public:
 signals:
     // Sent after every read, also when nothing changed.
     void stateRead(punto::tray::AddonLink::State state);
+    // The last used program, sent after every read; an empty name when it is not known.
+    void programRead(const QString& name, bool excluded);
     void finished();
 
 private:

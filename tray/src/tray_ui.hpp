@@ -23,7 +23,7 @@ public:
     // Creates the icon. Only once the desktop has a tray area: Qt asks for it once per process.
     void showIcon();
 
-    // The actions have the object names `enabled`, `settings` and `quit`.
+    // The actions have the object names `enabled`, `exclude`, `settings` and `quit`.
     QMenu& menu() { return menu_; }
     // Null before showIcon().
     QSystemTrayIcon* icon() { return icon_ ? &*icon_ : nullptr; }
@@ -38,6 +38,7 @@ private:
     AddonLink::State state_ = AddonLink::State::Unavailable;
     QMenu menu_;
     QAction* enabled_ = nullptr;
+    QAction* exclude_ = nullptr;
     QAction* settings_ = nullptr;
     std::optional<QSystemTrayIcon> icon_;
 };

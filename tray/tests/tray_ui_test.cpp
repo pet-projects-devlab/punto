@@ -49,6 +49,21 @@ struct Tray {
         });
     }
 
+    // The item for the last used program has this text and check mark.
+    bool offers(const std::string& text, bool checked) {
+        return wait_for([&] {
+            const auto& item = action("exclude");
+            return item.isEnabled() && item.isChecked() == checked && item.text().toStdString() == text;
+        });
+    }
+    // The item for the last used program names none and cannot be chosen.
+    bool offersNothing() {
+        return wait_for([&] {
+            const auto& item = action("exclude");
+            return !item.isEnabled() && !item.isChecked() && item.text() == english.excludeUnknown;
+        });
+    }
+
     std::vector<std::string> items() {
         std::vector<std::string> texts;
         for (const auto* item : ui.menu().actions()) {
@@ -67,6 +82,7 @@ struct Tray {
 };
 
 const auto kSet = QStringLiteral("SetConfig");
+const auto kKate = QStringLiteral("org.kde.kate");
 
 }  // namespace
 
@@ -207,14 +223,151 @@ TEST_CASE("Quit does not wait for a stuck Fcitx5") {
     CHECK(fcitx.callsOf(kSet).size() == 1);  // the click while quitting did not turn Punto on again
 }
 
+TEST_CASE("Menu names the last used program") {
+    const AppMenu menu;
+    REQUIRE(menu.add(kKate, "[Desktop Entry]\nName=Kate\n"));
+    FakeFcitx fcitx;
+    fcitx.program = kKate;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.start();
+    CHECK(tray.offers("Do not work in Kate", false));
+    fcitx.excluded = true;
+    emit tray.ui.menu().aboutToShow();
+    CHECK(tray.offers("Do not work in Kate", true));
+}
+
+TEST_CASE("Program is excluded from the menu") {
+    FakeFcitx fcitx(QStringLiteral("False"));
+    fcitx.program = kKate;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.refresh();
+    REQUIRE(tray.offers("Do not work in kate", false));
+    tray.action("exclude").trigger();
+    settle();
+    CHECK(tray.offers("Do not work in kate", true));
+    CHECK(fcitx.excluded);
+    const auto changes = fcitx.callsOf(kSet);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].target.toStdString() == FakeFcitx::programUri().toStdString());
+    CHECK(changes[0].values ==
+          QVariantMap{{QStringLiteral("Name"), kKate}, {QStringLiteral("Excluded"), QStringLiteral("True")}});
+    CHECK(tray.shows(false));
+}
+
+TEST_CASE("Exclusion is ended from the menu") {
+    FakeFcitx fcitx;
+    fcitx.program = kKate;
+    fcitx.excluded = true;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.start();
+    REQUIRE(tray.offers("Do not work in kate", true));
+    tray.action("exclude").trigger();
+    settle();
+    CHECK(tray.offers("Do not work in kate", false));
+    const auto changes = fcitx.callsOf(kSet);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].values ==
+          QVariantMap{{QStringLiteral("Name"), kKate}, {QStringLiteral("Excluded"), QStringLiteral("False")}});
+}
+
+TEST_CASE("Failed exception change shows the real state") {
+    FakeFcitx fcitx;
+    fcitx.program = kKate;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.start();
+    REQUIRE(tray.offers("Do not work in kate", false));
+    // An answer from before the change arrives after it with an outdated state.
+    fcitx.calls.clear();
+    fcitx.excluded = true;
+    fcitx.nextProgramDelayMs = 300;
+    tray.link.refresh();
+    REQUIRE(wait_for([&] { return fcitx.callsOf(QStringLiteral("GetConfig")).size() == 2; }));
+    fcitx.excluded = false;
+    fcitx.failSet = true;
+    tray.action("exclude").trigger();
+    settle(500);
+    CHECK(fcitx.callsOf(kSet).size() == 1);
+    CHECK(tray.offers("Do not work in kate", false));
+}
+
+TEST_CASE("Choice applies to the program shown") {
+    FakeFcitx fcitx;
+    fcitx.program = kKate;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.start();
+    REQUIRE(tray.offers("Do not work in kate", false));
+    fcitx.program = QStringLiteral("firefox");
+    tray.action("exclude").trigger();
+    CHECK(tray.offers("Do not work in firefox", false));
+    const auto changes = fcitx.callsOf(kSet);
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].values.value(QStringLiteral("Name")).toString().toStdString() == kKate.toStdString());
+}
+
+TEST_CASE("Last program is unknown") {
+    FakeFcitx fcitx;
+    fcitx.program = kKate;
+    REQUIRE(fcitx.join());
+    Tray tray;
+    CHECK(tray.offersNothing());  // before the first answer
+    tray.link.start();
+    REQUIRE(tray.offers("Do not work in kate", false));
+    SECTION("an empty name") {
+        fcitx.program.clear();
+        tray.link.refresh();
+    }
+    SECTION("an error, as from an older addon") {
+        fcitx.failProgram = true;
+        tray.link.refresh();
+    }
+    SECTION("Fcitx5 stops, also with an answer on its way") {
+        fcitx.calls.clear();
+        fcitx.nextProgramDelayMs = 300;
+        tray.link.refresh();
+        REQUIRE(wait_for([&] { return fcitx.callsOf(QStringLiteral("GetConfig")).size() == 2; }));
+        fcitx.leave();
+        settle(500);
+    }
+    CHECK(tray.offersNothing());
+}
+
+TEST_CASE("Ampersand in a program name") {
+    const AppMenu menu;
+    REQUIRE(menu.add(QStringLiteral("replacer"), "[Desktop Entry]\nName=Search & Replace %1\n"));
+    FakeFcitx fcitx;
+    fcitx.program = QStringLiteral("replacer");
+    REQUIRE(fcitx.join());
+    Tray tray;
+    tray.link.start();
+    // A menu shows `&&` as `&`.
+    CHECK(tray.offers("Do not work in Search && Replace %1", false));
+}
+
 TEST_CASE("Russian system language") {
+    FakeFcitx fcitx;
+    fcitx.program = QStringLiteral("kate");
+    REQUIRE(fcitx.join());
     Tray tray(language_for({QStringLiteral("ru-RU"), QStringLiteral("en-US")}));
-    CHECK(tray.items() == std::vector<std::string>{"Включено", "Настройки…", "Выход"});
+    CHECK(tray.items() ==
+          std::vector<std::string>{"Включено", "Не работать в последней программе", "Настройки…", "Выход"});
+    tray.link.start();
+    CHECK(tray.offers("Не работать в kate", false));
+    CHECK(tray.items() == std::vector<std::string>{"Включено", "Не работать в kate", "Настройки…", "Выход"});
     CHECK(language_for({QStringLiteral("ru")}) == Language::Russian);
 }
 
 TEST_CASE("Other system language") {
+    FakeFcitx fcitx;
+    fcitx.program = QStringLiteral("kate");
+    REQUIRE(fcitx.join());
     Tray tray(language_for({QStringLiteral("de-DE"), QStringLiteral("ru-RU")}));
-    CHECK(tray.items() == std::vector<std::string>{"Enabled", "Settings…", "Quit"});
+    tray.link.start();
+    CHECK(tray.offers("Do not work in kate", false));
+    CHECK(tray.items() == std::vector<std::string>{"Enabled", "Do not work in kate", "Settings…", "Quit"});
     CHECK(language_for({}) == Language::English);
 }

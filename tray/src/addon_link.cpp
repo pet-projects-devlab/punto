@@ -93,6 +93,8 @@ void AddonLink::setEnabled(bool on) {
     change(on);
 }
 
+void AddonLink::setExcluded(const QString&, bool) {}
+
 void AddonLink::change(bool on) {
     ++lastRead_;  // a read sent before the change would show the old state
     auto* answer = new QDBusPendingCallWatcher(write(on), this);

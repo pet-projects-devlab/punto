@@ -135,7 +135,9 @@ TEST_CASE("Late answer is ignored") {
     fcitx.calls.clear();
     fcitx.nextGetDelayMs = 300;
     tray.link.refresh();
-    REQUIRE(wait_for([&] { return fcitx.calls.size() == 1; }));
+    REQUIRE(wait_for([&] {
+        return fcitx.callsOf(QStringLiteral("GetConfig"), FakeFcitx::addonUri()).size() == 1;
+    }));
 
     SECTION("from before a change") {
         tray.link.setEnabled(false);
