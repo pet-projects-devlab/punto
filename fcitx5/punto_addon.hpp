@@ -55,6 +55,13 @@ FCITX_CONFIGURATION(PuntoConfig,
                         "Transliterate selection",
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl),
                          fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl)},
+                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
+                    fcitx::KeyListOption numberToWordsKeys{
+                        this,
+                        "NumberToWordsKeys",
+                        "Number to words",
+                        {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift),
+                         fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl_Shift)},
                         fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};);
 
 // The Punto module: converts the last typed word or changes the selected text on a hotkey and switches

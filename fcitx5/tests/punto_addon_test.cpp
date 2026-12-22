@@ -1395,6 +1395,7 @@ TEST_CASE("Number hotkey again restores the number") {
              whileHeld = field.events;
              field.release(FcitxKey_Control_L);
          },
+         [](fcitx::Instance&, Field&) {},  // 35 BackSpaces take longer than one step
          [&](fcitx::Instance&, Field& field) {
              events = field.events;
              im = field.im();

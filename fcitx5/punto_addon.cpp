@@ -304,6 +304,9 @@ std::optional<SelectionAction> PuntoAddon::selectionAction(const fcitx::Key& key
     if (key.checkKeyList(*config_.transliterateKeys)) {
         return SelectionAction::Transliterate;
     }
+    if (key.checkKeyList(*config_.numberToWordsKeys)) {
+        return SelectionAction::NumberToWords;
+    }
     return std::nullopt;
 }
 
