@@ -9,7 +9,7 @@
 # The application must not be running yet. Do not touch the keyboard or the mouse meanwhile.
 case ${1:-} in
     kate | firefox) ;;
-    *) sed -n '2,10p' "$0"; exit 2 ;;
+    *) sed -n '2,9p' "$0"; exit 2 ;;
 esac
 # shellcheck source-path=SCRIPTDIR source=selection-check.sh
 source "$(dirname "$0")/selection-check.sh"
