@@ -164,8 +164,8 @@ check_document() {
 # Moves the pointer to a position in the window, at most <tolerance> away.
 point_at() { # <x> <y> <tolerance>
     local since x y cx cy dx dy i
-    # The pointer is accelerated: half of the way from far away, single steps near the target.
-    step() { if [ "${1#-}" -gt 12 ]; then echo $(($1 / 2)); else echo $((($1 > 0) - ($1 < 0))); fi; }
+    # The pointer is accelerated: half of the way from far away, small steps near the target.
+    step() { if [ "${1#-}" -gt 12 ]; then echo $(($1 / 2)); else echo $((2 * (($1 > 0) - ($1 < 0)))); fi; }
     for ((i = 0; i < 25; i++)); do
         since=$(date '+%Y-%m-%d %H:%M:%S')
         kwin_js "const w=workspace.activeWindow; print('PUNTO_POS '+Math.round(w.clientGeometry.x)+' '+Math.round(w.clientGeometry.y)+' '+Math.round(workspace.cursorPos.x)+' '+Math.round(workspace.cursorPos.y));"
