@@ -5,10 +5,12 @@
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <exception>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace punto::fcitx5 {
@@ -21,6 +23,8 @@ constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
 // Delay of the commit after the forwarded BackSpaces.
 constexpr std::uint64_t kCommitDelayUs = 30'000;
+// Longest text committed at once.
+constexpr std::size_t kMaxCommitBytes = 1900;
 // Timer accuracy: 0 would mean the sd-event default of 250 ms, letting the commit slip far past 30 ms.
 constexpr std::uint64_t kTimerAccuracyUs = 1000;
 
@@ -44,6 +48,18 @@ std::optional<Layout> layout_of(const std::string& inputMethod) {
         return Layout::Ru;
     }
     return std::nullopt;
+}
+
+// Length of the first piece of `text` to commit: at most kMaxCommitBytes, ending between characters.
+std::size_t piece_length(std::string_view text) {
+    if (text.size() <= kMaxCommitBytes) {
+        return text.size();
+    }
+    std::size_t length = kMaxCommitBytes;
+    while (length > kMaxCommitBytes - 3 && (static_cast<unsigned char>(text[length]) & 0xC0U) == 0x80U) {
+        --length;
+    }
+    return length;
 }
 
 KeyInput key_input(const fcitx::Key& key) {
@@ -76,25 +92,23 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
             guarded([&] { onKeyAfterInputMethod(static_cast<fcitx::KeyEvent&>(event)); });
         }));
     watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextFocusIn, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event&) { guarded([&] { onFocusIn(); }); }));
+    watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextFocusOut, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event& event) {
-            guarded([&] {
-                if (static_cast<fcitx::InputContextEvent&>(event).inputContext() == pendingField_.get()) {
-                    flushPendingCommit();
-                }
-            });
+            guarded([&] { onFocusOut(static_cast<fcitx::InputContextEvent&>(event).inputContext()); });
         }));
-    for (const auto type : {fcitx::EventType::InputContextFocusIn, fcitx::EventType::InputContextFocusOut,
-                            fcitx::EventType::InputContextReset,
-                            fcitx::EventType::InputContextSwitchInputMethod}) {
+    for (const auto type :
+         {fcitx::EventType::InputContextReset, fcitx::EventType::InputContextSwitchInputMethod}) {
         watchers_.push_back(instance_->watchEvent(type, fcitx::EventWatcherPhase::Default,
-                                                  [this](fcitx::Event&) {
-                                                      if (!converting_) {
-                                                          session_.reset();
-                                                          lastKeyText_.clear();
-                                                      }
-                                                  }));
+                                                  [this](fcitx::Event&) { guarded([&] { onReset(); }); }));
     }
+    watchers_.push_back(instance_->watchEvent(
+        fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event& event) {
+            guarded([&] { onReport(static_cast<fcitx::InputContextEvent&>(event).inputContext()); });
+        }));
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextCommitString, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event& event) {
@@ -114,6 +128,8 @@ void PuntoAddon::reloadConfig() {
 }
 
 void PuntoAddon::applyConfig() {
+    selection_.end_undo();
+    heldCode_ = 0;
     if (*config_.enabled) {
         return;
     }
@@ -134,13 +150,27 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
         return;
     }
     lastKeyText_.clear();
-    // A key pressed before the delayed commit gets the converted text in front of it.
-    flushPendingCommit();
-    if (!event.key().checkKeyList(*config_.convertKeys)) {
+    if (heldCode_ != 0 && event.rawKey().code() == heldCode_ &&
+        event.rawKey().states().test(fcitx::KeyState::Repeat)) {
+        event.filterAndAccept();  // a held selection hotkey acts once
         return;
     }
-    event.filterAndAccept();
-    convert(event.inputContext());
+    heldCode_ = 0;
+    // A key pressed before the delayed commit gets the converted text in front of it.
+    flushPendingCommit();
+    if (event.key().checkKeyList(*config_.convertKeys)) {
+        event.filterAndAccept();
+        selection_.end_undo();
+        convert(event.inputContext());
+        return;
+    }
+    if (const auto action = selectionAction(event.key())) {
+        event.filterAndAccept();
+        heldCode_ = event.rawKey().code();
+        runSelectionAction(event.inputContext(), *action);
+        return;
+    }
+    selection_.key(key_input(event.key()));
 }
 
 void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
@@ -165,6 +195,89 @@ void PuntoAddon::onCommit(const std::string& text) {
         return;
     }
     session_.commit(text);
+    selection_.end_undo();
+}
+
+void PuntoAddon::onFocusIn() {
+    onReset();
+    selection_.focus();
+    reportedSinceFocus_ = false;
+}
+
+void PuntoAddon::onFocusOut(fcitx::InputContext* ic) {
+    if (ic == pendingField_.get()) {
+        flushPendingCommit();
+    }
+    onReset();
+    selection_.focus();
+    previousReport_ = heldReport(ic);
+}
+
+void PuntoAddon::onReset() {
+    if (converting_) {
+        return;
+    }
+    session_.reset();
+    lastKeyText_.clear();
+    selection_.end_undo();
+}
+
+void PuntoAddon::onReport(fcitx::InputContext* ic) {
+    const auto report = heldReport(ic);
+    if (!report || !ic->hasFocus()) {
+        return;
+    }
+    reportedSinceFocus_ = true;
+    selection_.report(!report->text.empty(), report->cursor != report->anchor);
+}
+
+std::optional<PuntoAddon::Report> PuntoAddon::heldReport(fcitx::InputContext* ic) {
+    const auto& held = ic->surroundingText();
+    if (!ic->capabilityFlags().test(fcitx::CapabilityFlag::SurroundingText) || !held.isValid()) {
+        return std::nullopt;
+    }
+    return Report{held.text(), held.cursor(), held.anchor()};
+}
+
+std::optional<SelectionAction> PuntoAddon::selectionAction(const fcitx::Key& key) const {
+    if (key.checkKeyList(*config_.convertSelectionKeys)) {
+        return SelectionAction::Convert;
+    }
+    if (key.checkKeyList(*config_.invertCaseKeys)) {
+        return SelectionAction::InvertCase;
+    }
+    if (key.checkKeyList(*config_.transliterateKeys)) {
+        return SelectionAction::Transliterate;
+    }
+    return std::nullopt;
+}
+
+FieldState PuntoAddon::fieldState(fcitx::InputContext* ic) {
+    FieldState field;
+    field.password = ic->capabilityFlags().test(fcitx::CapabilityFlag::Password);
+    auto report = heldReport(ic);
+    // Until this field reports, Fcitx5 may still hold the text of the previous one. A different text is
+    // a report that arrived before the focus.
+    if (report && (reportedSinceFocus_ || report != previousReport_)) {
+        selection_.report(!report->text.empty(), report->cursor != report->anchor);
+        field.text = std::move(report->text);
+        field.cursor = report->cursor;
+        field.anchor = report->anchor;
+    }
+    return field;
+}
+
+void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction action) {
+    const auto field = fieldState(ic);
+    const auto command = selection_.request(action, field, layout_of(instance_->inputMethod(ic)));
+    if (!command || command->erase > 0) {
+        return;
+    }
+    commitText(ic, command->insert);
+    if (command->switch_to) {
+        switchLayout(ic, *command->switch_to);
+    }
+    session_.reset();
 }
 
 void PuntoAddon::convert(fcitx::InputContext* ic) {
@@ -185,6 +298,10 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         commitTimer_->setTime(fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs);
         commitTimer_->setOneShot();
     }
+    switchLayout(ic, command.switch_to);
+}
+
+void PuntoAddon::switchLayout(fcitx::InputContext* ic, Layout layout) {
     // Clears the flag even if a Fcitx5 call throws, so the addon never stays deaf to resets.
     struct Guard {
         bool& flag;
@@ -193,7 +310,16 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         Guard(const Guard&) = delete;
         Guard& operator=(const Guard&) = delete;
     } guard{converting_};
-    instance_->setCurrentInputMethod(ic, command.switch_to == Layout::Us ? kUs : kRu, false);
+    instance_->setCurrentInputMethod(ic, layout == Layout::Us ? kUs : kRu, false);
+}
+
+void PuntoAddon::commitText(fcitx::InputContext* ic, const std::string& text) {
+    for (std::string_view rest = text; !rest.empty();) {
+        const std::string piece(rest.substr(0, piece_length(rest)));
+        rest.remove_prefix(piece.size());
+        ownCommits_.push_back(piece);
+        ic->commitString(piece);
+    }
 }
 
 void PuntoAddon::flushPendingCommit() {
@@ -208,8 +334,7 @@ void PuntoAddon::flushPendingCommit() {
     if (ic == nullptr) {
         return;  // the field is gone: nothing to commit into
     }
-    ownCommits_.push_back(text);
-    ic->commitString(text);
+    commitText(ic, text);
 }
 
 fcitx::AddonInstance* PuntoAddonFactory::create(fcitx::AddonManager* manager) {

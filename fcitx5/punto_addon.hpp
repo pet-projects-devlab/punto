@@ -1,5 +1,7 @@
 #pragma once
 
+#include <punto/layout.hpp>
+#include <punto/selection.hpp>
 #include <punto/session.hpp>
 
 #include <fcitx-config/configuration.h>
@@ -18,6 +20,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,10 +33,30 @@ FCITX_CONFIGURATION(PuntoConfig,
                                                      "Convert last word",
                                                      {fcitx::Key(FcitxKey_Pause)},
                                                      fcitx::KeyListConstrain(
-                                                         {fcitx::KeyConstrainFlag::AllowModifierLess})};);
+                                                         {fcitx::KeyConstrainFlag::AllowModifierLess})};
+                    fcitx::KeyListOption convertSelectionKeys{
+                        this,
+                        "ConvertSelectionKeys",
+                        "Convert selection",
+                        {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Shift)},
+                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
+                    fcitx::KeyListOption invertCaseKeys{
+                        this,
+                        "InvertCaseKeys",
+                        "Change case of selection",
+                        {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Alt)},
+                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
+                    // Ctrl+Pause usually arrives as Ctrl+Break.
+                    fcitx::KeyListOption transliterateKeys{
+                        this,
+                        "TransliterateKeys",
+                        "Transliterate selection",
+                        {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl),
+                         fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl)},
+                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};);
 
-// The Punto module: converts the last typed word on the conversion hotkey and switches between the
-// input methods `keyboard-us` and `keyboard-ru`.
+// The Punto module: converts the last typed word or changes the selected text on a hotkey and switches
+// between the input methods `keyboard-us` and `keyboard-ru`.
 class PuntoAddon : public fcitx::AddonInstance {
 public:
     explicit PuntoAddon(fcitx::Instance* instance);
@@ -50,6 +73,22 @@ private:
     void onKeyAfterInputMethod(fcitx::KeyEvent& event);
     void convert(fcitx::InputContext* ic);
     void onCommit(const std::string& text);
+    void onFocusIn();
+    void onFocusOut(fcitx::InputContext* ic);
+    // Another field, or a field that starts over: `ic` was reset or its layout switched by someone else.
+    void onReset();
+    // The field reported its text.
+    void onReport(fcitx::InputContext* ic);
+
+    // The selection action whose hotkey is `key`.
+    std::optional<SelectionAction> selectionAction(const fcitx::Key& key) const;
+    void runSelectionAction(fcitx::InputContext* ic, SelectionAction action);
+    // What is known about the field `ic` now.
+    FieldState fieldState(fcitx::InputContext* ic);
+
+    // Commits `text` in pieces the application accepts and remembers them as own commits.
+    void commitText(fcitx::InputContext* ic, const std::string& text);
+    void switchLayout(fcitx::InputContext* ic, Layout layout);
     // Commits the converted text waiting for its timer, if any.
     void flushPendingCommit();
 
@@ -57,6 +96,22 @@ private:
     PuntoConfig config_;
     // One session for the focused field: it is reset on every focus change.
     Session session_;
+    Selection selection_;
+    // Keycode of the selection hotkey pressed last, while only its repeated presses follow; 0 otherwise.
+    int heldCode_ = 0;
+    // A text reported by a field, positions in characters.
+    struct Report {
+        std::string text;
+        unsigned int cursor = 0;
+        unsigned int anchor = 0;
+        bool operator==(const Report&) const = default;
+    };
+    // The text Fcitx5 holds for `ic`; it may be left from the previous field.
+    static std::optional<Report> heldReport(fcitx::InputContext* ic);
+    // The text of the field that lost the focus last, and whether a report arrived since the current
+    // field got the focus.
+    std::optional<Report> previousReport_;
+    bool reportedSinceFocus_ = false;
     // Set while the addon switches the input method itself, so that switch does not reset the session.
     bool converting_ = false;
     // Texts the addon committed whose CommitString events have not arrived yet; frontends may deliver
