@@ -7,6 +7,7 @@
 #include <clipboard_public.h>
 
 #include <algorithm>
+#include <clocale>
 #include <cstdint>
 #include <exception>
 #include <optional>
@@ -341,7 +342,8 @@ void PuntoAddon::clearPrimary() {
 
 void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction action, bool modifierHeld) {
     const auto field = fieldState(ic);
-    auto command = selection_.request(action, field, layout_of(instance_->inputMethod(ic)));
+    auto command = selection_.request(action, field, layout_of(instance_->inputMethod(ic)),
+                                      std::localeconv()->decimal_point);
     if (!command) {
         return;
     }
