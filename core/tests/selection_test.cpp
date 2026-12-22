@@ -120,6 +120,8 @@ TEST_CASE("Selection that may be cut is left alone") {
     CHECK_FALSE(selection.request(SelectionAction::Convert, selected_in("", half, half + "f"), Layout::Us));
     // 3900 bytes are not cut yet.
     CHECK(selection.request(SelectionAction::Convert, selected_in(half, half, ""), Layout::Us));
+    // Nor is the last replacement undone: something is selected.
+    CHECK_FALSE(selection.request(SelectionAction::Convert, selected_in(half + "f", half, ""), Layout::Ru));
 }
 
 TEST_CASE("Selection inside a long text is changed") {
@@ -203,4 +205,91 @@ TEST_CASE("Unchanged selection is left alone") {
 TEST_CASE("Empty result is left alone") {
     Selection selection;
     CHECK_FALSE(selection.request(SelectionAction::Transliterate, with_primary("ъь"), Layout::Us));
+}
+
+TEST_CASE("Same action undoes the replacement") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    const auto undo = selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru);
+    REQUIRE(undo);
+    CHECK(undo->erase == 6);
+    CHECK(undo->insert == "ghbdtn");
+    CHECK(undo->switch_to == Layout::Us);
+
+    // A line break is one character, whatever it was in the selection.
+    REQUIRE(converted(selection, with_primary("ghbdtn\r\nvbh")) == "привет\nмир");
+    const auto lines = selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru);
+    REQUIRE(lines);
+    CHECK(lines->erase == 10);
+    CHECK(lines->insert == "ghbdtn\nvbh");
+}
+
+TEST_CASE("Undo of a transliteration restores the original") {
+    Selection selection;
+    const auto command = selection.request(SelectionAction::Transliterate, with_primary("объезд"), Layout::Us);
+    REQUIRE(command);
+    const auto undo = selection.request(SelectionAction::Transliterate, with_primary(""), Layout::Us);
+    REQUIRE(undo);
+    CHECK(undo->erase == command->insert.size());  // the inserted text is ASCII
+    CHECK(undo->insert == "объезд");
+    CHECK_FALSE(undo->switch_to);
+}
+
+TEST_CASE("New selection is changed instead of undone") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    const auto command = selection.request(SelectionAction::Convert, with_primary("руддщ"), Layout::Ru);
+    REQUIRE(command);
+    CHECK(command->insert == "hello");
+    CHECK(command->erase == 0);
+}
+
+TEST_CASE("Another action does not undo") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    CHECK_FALSE(selection.request(SelectionAction::InvertCase, with_primary(""), Layout::Ru));
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru));
+}
+
+TEST_CASE("Typing ends the undo") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    selection.key(KeyInput{'a', false, false, false, "a"});
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru));
+}
+
+TEST_CASE("Reset or committed text ends the undo") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    SECTION("reset or committed text") { selection.end_undo(); }
+    SECTION("another field") { selection.focus(); }
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru));
+}
+
+TEST_CASE("Modifier keys keep the undo") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    selection.key(KeyInput{0xFFE1, false, false, false, ""});  // Shift_L
+    const auto undo = selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru);
+    REQUIRE(undo);
+    CHECK(undo->erase == 6);
+    CHECK(undo->insert == "ghbdtn");
+}
+
+TEST_CASE("Undo happens once") {
+    Selection selection;
+    REQUIRE(converted(selection, with_primary("ghbdtn")) == "привет");
+    CHECK(selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru));
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary(""), Layout::Us));
+}
+
+TEST_CASE("Long replacement is not undone") {
+    Selection selection;
+    REQUIRE_FALSE(converted(selection, with_primary(std::string(1001, 'f'))).empty());
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru));
+
+    REQUIRE_FALSE(converted(selection, with_primary(std::string(1000, 'f'))).empty());
+    const auto undo = selection.request(SelectionAction::Convert, with_primary(""), Layout::Ru);
+    REQUIRE(undo);
+    CHECK(undo->erase == 1000);
 }

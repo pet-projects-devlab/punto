@@ -46,6 +46,13 @@ public:
     // The field reported its text: whether the text is not empty and whether a part of it is selected.
     void report(bool has_text, bool has_selection);
 
+    // A key press: ends the possibility to undo unless it is a modifier or lock key.
+    void key(const KeyInput& input);
+
+    // Text was committed, the field was reset or the layout was switched by someone else: ends the
+    // possibility to undo.
+    void end_undo();
+
     // Returns the command for `action`; `current` is the active layout, if it is one the core knows.
     // std::nullopt when there is nothing to do.
     [[nodiscard]] std::optional<SelectionCommand> request(SelectionAction action, const FieldState& field,

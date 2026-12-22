@@ -58,6 +58,10 @@ void Selection::report(bool has_text, bool has_selection) {
     reported_selection_ = reported_selection_ || has_selection;
 }
 
+void Selection::key(const KeyInput&) {}
+
+void Selection::end_undo() {}
+
 std::string Selection::selected_text(const FieldState& field) const {
     if (field.password) {
         return {};
