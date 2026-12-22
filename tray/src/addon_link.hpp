@@ -25,10 +25,15 @@ public:
     void start();
     void refresh();
     void setEnabled(bool on);
+    // Asks Fcitx5 to open its configuration for the addon.
+    void openSettings();
+    // Turns Punto off for Quit; finished() comes on any answer, after 2 s at the latest.
+    void turnOffAndFinish();
 
 signals:
     // Sent after every read, also when nothing changed.
     void stateRead(punto::tray::AddonLink::State state);
+    void finished();
 
 private:
     QDBusPendingCall call(const QString& method, const QVariantList& arguments, int timeoutMs = -1);

@@ -1,0 +1,45 @@
+#pragma once
+
+#include "addon_link.hpp"
+#include "texts.hpp"
+
+#include <QMenu>
+#include <QObject>
+#include <QSystemTrayIcon>
+
+#include <optional>
+
+class QAction;
+
+namespace punto::tray {
+
+// The tray icon and its menu: shows the state the addon link reports and passes the user's choices to it.
+class TrayUi : public QObject {
+    Q_OBJECT
+
+public:
+    TrayUi(AddonLink& link, Language language);
+
+    // Creates the icon. Only once the desktop has a tray area: Qt asks for it once per process.
+    void showIcon();
+
+    // The actions have the object names `enabled`, `settings` and `quit`.
+    QMenu& menu() { return menu_; }
+    // Null before showIcon().
+    QSystemTrayIcon* icon() { return icon_ ? &*icon_ : nullptr; }
+
+private:
+    void show(AddonLink::State state);
+    void updateIcon();
+    void toggle();
+
+    AddonLink& link_;
+    const Texts& texts_;
+    AddonLink::State state_ = AddonLink::State::Unavailable;
+    QMenu menu_;
+    QAction* enabled_ = nullptr;
+    QAction* settings_ = nullptr;
+    std::optional<QSystemTrayIcon> icon_;
+};
+
+}  // namespace punto::tray

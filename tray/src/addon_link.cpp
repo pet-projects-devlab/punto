@@ -88,6 +88,9 @@ void AddonLink::setEnabled(bool on) {
     });
 }
 
+void AddonLink::openSettings() {}
+void AddonLink::turnOffAndFinish() {}
+
 QDBusPendingCall AddonLink::call(const QString& method, const QVariantList& arguments, int timeoutMs) {
     auto message = QDBusMessage::createMethodCall(kService, kPath, kInterface, method);
     message.setAutoStartService(false);
