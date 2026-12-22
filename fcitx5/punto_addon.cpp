@@ -22,6 +22,7 @@ constexpr const char* kConfigFile = "conf/punto.conf";
 constexpr const char* kUs = "keyboard-us";
 constexpr const char* kRu = "keyboard-ru";
 constexpr int kBackSpaceCode = 22;  // evdev KEY_BACKSPACE (14) + 8
+constexpr int kControlCode = 37;    // evdev KEY_LEFTCTRL (29) + 8
 // Delay of the commit after the forwarded BackSpaces.
 constexpr std::uint64_t kCommitDelayUs = 30'000;
 // Time an application gets for each BackSpace of an undo before the original text follows.
@@ -194,7 +195,11 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
         event.filterAndAccept();
         heldCode_ = event.rawKey().code();
         if (!waitingUndo_) {
-            runSelectionAction(event.inputContext(), *action, modifier_held(event.rawKey().states()));
+            const auto states = event.rawKey().states();
+            if (states.test(fcitx::KeyState::Alt) && !states.test(fcitx::KeyState::Ctrl)) {
+                tapControl(event.inputContext());
+            }
+            runSelectionAction(event.inputContext(), *action, modifier_held(states));
         }
         return;
     }
@@ -339,6 +344,12 @@ void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction act
     }
     session_.reset();
     clearPrimary();
+}
+
+void PuntoAddon::tapControl(fcitx::InputContext* ic) {
+    const fcitx::Key control(FcitxKey_Control_L, fcitx::KeyStates(), kControlCode);
+    ic->forwardKey(control, false);
+    ic->forwardKey(control, true);
 }
 
 void PuntoAddon::onKeyRelease(const fcitx::Key& key) {

@@ -87,6 +87,8 @@ private:
     // The selection action whose hotkey is `key`.
     std::optional<SelectionAction> selectionAction(const fcitx::Key& key) const;
     void runSelectionAction(fcitx::InputContext* ic, SelectionAction action, bool modifierHeld);
+    // Presses and releases Control in the application, so that it does not open its menu for the lone Alt.
+    void tapControl(fcitx::InputContext* ic);
     // An undo waits until the modifiers of its hotkey are released.
     void onKeyRelease(const fcitx::Key& key);
     void runWaitingUndo();
