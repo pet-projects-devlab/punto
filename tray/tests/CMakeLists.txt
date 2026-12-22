@@ -4,8 +4,9 @@ add_executable(punto_tray_tests
     main.cpp
     fakes.hpp
     fakes_test.cpp
+    addon_link_test.cpp
 )
-target_link_libraries(punto_tray_tests PRIVATE punto_warnings Qt6::Widgets Qt6::DBus Catch2::Catch2)
+target_link_libraries(punto_tray_tests PRIVATE punto_tray_lib punto_warnings Catch2::Catch2)
 set_target_properties(punto_tray_tests PROPERTIES AUTOMOC ON)
 
 # The tests run on a private session bus that could start Fcitx5: the service file of the fake only

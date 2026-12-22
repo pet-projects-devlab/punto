@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QDBusConnection>
+#include <QDBusPendingCall>
+#include <QDBusServiceWatcher>
+#include <QFileSystemWatcher>
+#include <QObject>
+#include <QString>
+#include <QVariantList>
+
+namespace punto::tray {
+
+// The Punto addon inside Fcitx5, reached through the D-Bus interface Fcitx5 has for its settings. Keeps no
+// state of its own and never causes Fcitx5 to start: started by D-Bus it would run outside KWin.
+class AddonLink : public QObject {
+    Q_OBJECT
+
+public:
+    enum class State { Unavailable, Off, On };
+
+    // `confDir` is the directory where Fcitx5 saves the settings of its addons.
+    AddonLink(QDBusConnection bus, QString confDir);
+
+    // Reads the state and turns Punto on once, as soon as the addon is available.
+    void start();
+    void refresh();
+    void setEnabled(bool on);
+
+signals:
+    // Sent after every read, also when nothing changed.
+    void stateRead(punto::tray::AddonLink::State state);
+
+private:
+    QDBusPendingCall call(const QString& method, const QVariantList& arguments, int timeoutMs = -1);
+    void onRead(State state);
+    void watchConfDir();
+
+    QDBusConnection bus_;
+    QString confDir_;
+    QDBusServiceWatcher fcitxWatcher_;
+    QFileSystemWatcher confWatcher_;
+    bool turnOnPending_ = false;
+    // Number of the latest GetConfig; answers to older ones are dropped.
+    int lastRead_ = 0;
+};
+
+}  // namespace punto::tray
