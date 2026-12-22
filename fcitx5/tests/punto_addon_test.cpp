@@ -893,3 +893,104 @@ TEST_CASE("Selection left from the previous field is ignored") {
     CHECK(reported == std::vector<std::string>{"commit привет"});
     CHECK(early == std::vector<std::string>{"commit мир"});
 }
+
+TEST_CASE("Primary selection is converted") {
+    std::vector<std::string> events;
+    std::string left = "unknown";
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportNothingSelected();
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+        left = field.primary();
+    }});
+    CHECK(events == std::vector<std::string>{"commit привет"});
+    CHECK(left.empty());
+}
+
+TEST_CASE("Typing outdates the primary selection") {
+    std::vector<std::string> afterKey;
+    std::vector<std::string> afterCommit;
+    std::string left = "unknown";
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportNothingSelected();
+             field.setPrimary("ghbdtn");
+             field.press(key_with_code(FcitxKey_a));
+             field.events.clear();
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             afterKey = field.events;
+             // Text committed by the input method: the selection appears after its key was seen.
+             field.setPrimary("ghbdtn");
+             field.ic().commitString("gh");
+             left = field.primary();
+             field.events.clear();
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { afterCommit = field.events; }});
+    CHECK(afterKey.empty());
+    CHECK(left.empty());
+    CHECK(afterCommit.empty());
+}
+
+TEST_CASE("Focus change outdates the primary selection") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.setPrimary("ghbdtn");
+             field.ic().focusOut();
+             field.ic().focusIn();
+             field.reportNothingSelected();
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events.empty());
+}
+
+TEST_CASE("Copying keeps the primary selection") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportNothingSelected();
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Control_L, FcitxKey_c);
+        field.events.clear();
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+    }});
+    CHECK(events == std::vector<std::string>{"commit привет"});
+}
+
+TEST_CASE("Same text selected again is converted again") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportNothingSelected();
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        field.press(key_with_code(FcitxKey_a));
+        field.setPrimary("ghbdtn");
+        field.events.clear();
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+    }});
+    CHECK(events == std::vector<std::string>{"commit привет"});
+}
+
+TEST_CASE("Stored copy is kept while off") {
+    std::string afterKey;
+    std::string afterCommit;
+    std::string afterFocus;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        set_enabled(instance, false);
+        field.setPrimary("ghbdtn");
+        field.press(key_with_code(FcitxKey_a));
+        afterKey = field.primary();
+        field.ic().commitString("gh");
+        afterCommit = field.primary();
+        field.ic().focusOut();
+        field.ic().focusIn();
+        afterFocus = field.primary();
+    }});
+    CHECK(afterKey == "ghbdtn");
+    CHECK(afterCommit == "ghbdtn");
+    CHECK(afterFocus == "ghbdtn");
+}
