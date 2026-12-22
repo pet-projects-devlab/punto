@@ -47,5 +47,8 @@ echo "fcitx5-punto: restart Fcitx5 (fcitx5 -r) or log out and in again so that P
 %{_datadir}/fcitx5/addon/punto.conf
 
 %changelog
+* Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.2.0-1
+- Add the package punto with the tray program.
+
 * Mon Dec 21 2026 Pet Projects <pet.projects@devlab.by> - 0.1.0-1
 - First package.
