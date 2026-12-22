@@ -4,6 +4,7 @@
 #include <fcitx-utils/log.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
+#include <clipboard_public.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -129,6 +130,7 @@ void PuntoAddon::reloadConfig() {
 
 void PuntoAddon::applyConfig() {
     selection_.end_undo();
+    clearPrimary();
     heldCode_ = 0;
     if (*config_.enabled) {
         return;
@@ -170,7 +172,11 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
         runSelectionAction(event.inputContext(), *action);
         return;
     }
-    selection_.key(key_input(event.key()));
+    const auto input = key_input(event.key());
+    selection_.key(input);
+    if (outdates_primary(input)) {
+        clearPrimary();
+    }
 }
 
 void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
@@ -196,11 +202,11 @@ void PuntoAddon::onCommit(const std::string& text) {
     }
     session_.commit(text);
     selection_.end_undo();
+    clearPrimary();
 }
 
 void PuntoAddon::onFocusIn() {
-    onReset();
-    selection_.focus();
+    onFocusChange();
     reportedSinceFocus_ = false;
 }
 
@@ -208,9 +214,16 @@ void PuntoAddon::onFocusOut(fcitx::InputContext* ic) {
     if (ic == pendingField_.get()) {
         flushPendingCommit();
     }
+    onFocusChange();
+    previousReport_ = heldReport(ic);
+}
+
+void PuntoAddon::onFocusChange() {
     onReset();
     selection_.focus();
-    previousReport_ = heldReport(ic);
+    if (*config_.enabled) {
+        clearPrimary();
+    }
 }
 
 void PuntoAddon::onReset() {
@@ -264,7 +277,20 @@ FieldState PuntoAddon::fieldState(fcitx::InputContext* ic) {
         field.cursor = report->cursor;
         field.anchor = report->anchor;
     }
+    if (auto* module = clipboard()) {
+        field.primary = module->call<fcitx::IClipboard::primary>(ic);
+    }
     return field;
+}
+
+fcitx::AddonInstance* PuntoAddon::clipboard() const {
+    return instance_->addonManager().addon("clipboard");
+}
+
+void PuntoAddon::clearPrimary() {
+    if (auto* module = clipboard()) {
+        module->call<fcitx::IClipboard::setPrimary>("", "");
+    }
 }
 
 void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction action) {
@@ -278,6 +304,7 @@ void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction act
         switchLayout(ic, *command->switch_to);
     }
     session_.reset();
+    clearPrimary();
 }
 
 void PuntoAddon::convert(fcitx::InputContext* ic) {
@@ -286,6 +313,9 @@ void PuntoAddon::convert(fcitx::InputContext* ic) {
         return;
     }
     const auto command = session_.convert(*current);
+    if (command.erase > 0) {
+        clearPrimary();
+    }
     // BackSpace with its X11 keycode: XIM clients look keys up by keycode.
     const fcitx::Key backspace(FcitxKey_BackSpace, fcitx::KeyStates(), kBackSpaceCode);
     for (std::size_t i = 0; i < command.erase; ++i) {

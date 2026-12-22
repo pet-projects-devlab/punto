@@ -75,7 +75,9 @@ private:
     void onCommit(const std::string& text);
     void onFocusIn();
     void onFocusOut(fcitx::InputContext* ic);
-    // Another field, or a field that starts over: `ic` was reset or its layout switched by someone else.
+    // What both focus events have in common.
+    void onFocusChange();
+    // The field was reset or its layout switched by someone else.
     void onReset();
     // The field reported its text.
     void onReport(fcitx::InputContext* ic);
@@ -85,6 +87,11 @@ private:
     void runSelectionAction(fcitx::InputContext* ic, SelectionAction action);
     // What is known about the field `ic` now.
     FieldState fieldState(fcitx::InputContext* ic);
+
+    // The Fcitx5 clipboard module; nullptr when it is not loaded.
+    fcitx::AddonInstance* clipboard() const;
+    // Clears the clipboard module's copy of the primary selection, so that only a newer one is used.
+    void clearPrimary();
 
     // Commits `text` in pieces the application accepts and remembers them as own commits.
     void commitText(fcitx::InputContext* ic, const std::string& text);
