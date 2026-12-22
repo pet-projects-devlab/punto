@@ -4,6 +4,7 @@ add_library(punto_tray_lib STATIC
     src/addon_link.cpp
     src/icon.cpp
     src/texts.cpp
+    src/tray_area.cpp
     src/tray_ui.cpp
 )
 target_include_directories(punto_tray_lib PUBLIC src)

@@ -6,6 +6,7 @@ add_executable(punto_tray_tests
     fakes_test.cpp
     addon_link_test.cpp
     tray_ui_test.cpp
+    tray_area_test.cpp
 )
 target_link_libraries(punto_tray_tests PRIVATE punto_tray_lib punto_warnings Catch2::Catch2)
 set_target_properties(punto_tray_tests PROPERTIES AUTOMOC ON)
