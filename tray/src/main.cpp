@@ -35,6 +35,10 @@ int main(int argc, char** argv) {
     const auto name = bus.interface()->registerService(QStringLiteral("org.punto.Tray"),
                                                        QDBusConnectionInterface::DontQueueService,
                                                        QDBusConnectionInterface::DontAllowReplacement);
+    if (!name.isValid()) {
+        std::fprintf(stderr, "punto: %s\n", qPrintable(name.error().message()));
+        return 1;
+    }
     if (name.value() != QDBusConnectionInterface::ServiceRegistered) {
         return 0;
     }

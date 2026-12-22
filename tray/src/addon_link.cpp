@@ -56,10 +56,16 @@ AddonLink::AddonLink(QDBusConnection bus, QString confDir)
                     ++lastRead_;  // an answer of the Fcitx5 that has gone may still arrive
                     onRead(State::Unavailable);
                 } else {
+                    turnOnTried_ = false;
                     refresh();
                 }
             });
-    connect(&confWatcher_, &QFileSystemWatcher::directoryChanged, this, &AddonLink::refresh);
+    connect(&confWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& changed) {
+        // Changes in a parent directory matter only when they bring the settings directory closer.
+        if (watchConfDir() || changed == confDir_) {
+            refresh();
+        }
+    });
 }
 
 void AddonLink::start() {
@@ -80,9 +86,21 @@ void AddonLink::refresh() {
 }
 
 void AddonLink::setEnabled(bool on) {
+    if (quitting_) {
+        return;
+    }
+    turnOnPending_ = false;  // the user has chosen
+    change(on);
+}
+
+void AddonLink::change(bool on) {
+    ++lastRead_;  // a read sent before the change would show the old state
     auto* answer = new QDBusPendingCallWatcher(write(on), this);
-    connect(answer, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finished) {
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, on](QDBusPendingCallWatcher* finished) {
         finished->deleteLater();
+        if (on && !finished->isError()) {
+            turnOnPending_ = false;
+        }
         refresh();  // also after an error: the state shown is always the one Fcitx5 reports
     });
 }
@@ -90,6 +108,7 @@ void AddonLink::setEnabled(bool on) {
 void AddonLink::openSettings() { call(QStringLiteral("ConfigureAddon"), {QStringLiteral("punto")}); }
 
 void AddonLink::turnOffAndFinish() {
+    quitting_ = true;
     turnOnPending_ = false;
     auto* answer = new QDBusPendingCallWatcher(write(false, kQuitTimeoutMs), this);
     connect(answer, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finishedCall) {
@@ -115,16 +134,33 @@ void AddonLink::onRead(State state) {
     if (state == State::Unavailable) {
         return;
     }
-    watchConfDir();
-    if (std::exchange(turnOnPending_, false) && state == State::Off) {
-        setEnabled(true);
+    if (state == State::On) {
+        turnOnPending_ = false;
+    } else if (turnOnPending_ && !std::exchange(turnOnTried_, true)) {
+        change(true);
     }
 }
 
-void AddonLink::watchConfDir() {
-    if (confWatcher_.directories().isEmpty() && QFileInfo(confDir_).isDir()) {
-        confWatcher_.addPath(confDir_);
+bool AddonLink::watchConfDir() {
+    const auto nearestExisting = [this] {
+        QFileInfo dir(confDir_);
+        while (!dir.isDir() && !dir.isRoot()) {
+            dir.setFile(dir.path());
+        }
+        return dir.filePath();
+    };
+    bool changed = false;
+    // Again after every step: the next directory may have been created before the watch was set.
+    for (auto dir = nearestExisting(); !confWatcher_.directories().contains(dir); dir = nearestExisting()) {
+        if (const auto old = confWatcher_.directories(); !old.isEmpty()) {
+            confWatcher_.removePaths(old);
+        }
+        if (!confWatcher_.addPath(dir)) {
+            break;
+        }
+        changed = true;
     }
+    return changed;
 }
 
 }  // namespace punto::tray

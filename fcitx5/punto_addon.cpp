@@ -118,7 +118,7 @@ void PuntoAddon::applyConfig() {
         return;
     }
     // The BackSpaces of a started conversion have already been sent, so its text must follow.
-    flushPendingCommit();
+    guarded([&] { flushPendingCommit(); });
     session_.reset();
     lastKeyText_.clear();
 }

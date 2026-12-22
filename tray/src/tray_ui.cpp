@@ -65,9 +65,9 @@ void TrayUi::updateIcon() {
 }
 
 void TrayUi::toggle() {
-    if (state_ != AddonLink::State::Unavailable) {
-        link_.setEnabled(state_ == AddonLink::State::Off);
-    }
+    // Like the menu item: does nothing while unavailable, and a second click before the answer of Fcitx5
+    // goes back, because the action flips its check mark at once.
+    enabled_->trigger();
 }
 
 }  // namespace punto::tray
