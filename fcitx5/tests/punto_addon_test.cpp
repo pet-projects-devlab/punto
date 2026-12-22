@@ -1076,8 +1076,15 @@ TEST_CASE("Stored copy is kept while off") {
     std::string afterKey;
     std::string afterCommit;
     std::string afterFocus;
+    bool listed = false;
+    SECTION("the option Enabled is off") {}
+    SECTION("the program is listed") { listed = true; }
     run({[&](fcitx::Instance& instance, Field& field) {
-        set_enabled(instance, false);
+        if (listed) {
+            set_excluded(instance, kProgram);
+        } else {
+            set_enabled(instance, false);
+        }
         field.setPrimary("ghbdtn");
         field.press(key_with_code(FcitxKey_a));
         afterKey = field.primary();
