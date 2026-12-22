@@ -37,6 +37,8 @@ signals:
 
 private:
     QDBusPendingCall call(const QString& method, const QVariantList& arguments, int timeoutMs = -1);
+    // Sends SetConfig with only the option `Enabled`; the other settings keep their values.
+    QDBusPendingCall write(bool on, int timeoutMs = -1);
     void onRead(State state);
     void watchConfDir();
 

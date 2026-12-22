@@ -21,6 +21,7 @@ const auto kEnabled = QStringLiteral("Enabled");
 // Fcitx5 sends option values as strings and ignores a real D-Bus boolean.
 const auto kTrue = QStringLiteral("True");
 const auto kFalse = QStringLiteral("False");
+constexpr int kQuitTimeoutMs = 2000;
 
 // The state in an answer to GetConfig; an error or an addon without `Enabled` is Unavailable.
 AddonLink::State state_of(const QDBusMessage& answer) {
@@ -79,17 +80,28 @@ void AddonLink::refresh() {
 }
 
 void AddonLink::setEnabled(bool on) {
-    const QVariantMap config{{kEnabled, on ? kTrue : kFalse}};
-    auto* answer = new QDBusPendingCallWatcher(
-        call(QStringLiteral("SetConfig"), {kConfigUri, QVariant::fromValue(QDBusVariant(config))}), this);
+    auto* answer = new QDBusPendingCallWatcher(write(on), this);
     connect(answer, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finished) {
         finished->deleteLater();
         refresh();  // also after an error: the state shown is always the one Fcitx5 reports
     });
 }
 
-void AddonLink::openSettings() {}
-void AddonLink::turnOffAndFinish() {}
+void AddonLink::openSettings() { call(QStringLiteral("ConfigureAddon"), {QStringLiteral("punto")}); }
+
+void AddonLink::turnOffAndFinish() {
+    turnOnPending_ = false;
+    auto* answer = new QDBusPendingCallWatcher(write(false, kQuitTimeoutMs), this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finishedCall) {
+        finishedCall->deleteLater();
+        emit finished();
+    });
+}
+
+QDBusPendingCall AddonLink::write(bool on, int timeoutMs) {
+    const QVariantMap config{{kEnabled, on ? kTrue : kFalse}};
+    return call(QStringLiteral("SetConfig"), {kConfigUri, QVariant::fromValue(QDBusVariant(config))}, timeoutMs);
+}
 
 QDBusPendingCall AddonLink::call(const QString& method, const QVariantList& arguments, int timeoutMs) {
     auto message = QDBusMessage::createMethodCall(kService, kPath, kInterface, method);

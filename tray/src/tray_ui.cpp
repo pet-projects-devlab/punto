@@ -1,18 +1,73 @@
 #include "tray_ui.hpp"
 
+#include "icon.hpp"
+
 #include <QAction>
 
 namespace punto::tray {
 
 TrayUi::TrayUi(AddonLink& link, Language language) : link_(link), texts_(texts(language)) {
-    for (const char* name : {"enabled", "settings", "quit"}) {
-        menu_.addAction(QString())->setObjectName(QLatin1String(name));
+    enabled_ = menu_.addAction(texts_.enabled);
+    enabled_->setObjectName(QStringLiteral("enabled"));
+    enabled_->setCheckable(true);
+    settings_ = menu_.addAction(texts_.settings);
+    settings_->setObjectName(QStringLiteral("settings"));
+    menu_.addSeparator();
+    auto* quit = menu_.addAction(texts_.quit);
+    quit->setObjectName(QStringLiteral("quit"));
+
+    connect(enabled_, &QAction::triggered, &link_, &AddonLink::setEnabled);
+    connect(settings_, &QAction::triggered, &link_, &AddonLink::openSettings);
+    connect(quit, &QAction::triggered, &link_, &AddonLink::turnOffAndFinish);
+    connect(&menu_, &QMenu::aboutToShow, &link_, &AddonLink::refresh);
+    connect(&link_, &AddonLink::stateRead, this, &TrayUi::show);
+    show(state_);
+}
+
+void TrayUi::showIcon() {
+    icon_.emplace();
+    icon_->setContextMenu(&menu_);
+    connect(&*icon_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+        if (reason == QSystemTrayIcon::Trigger) {
+            toggle();
+        }
+    });
+    updateIcon();
+    icon_->show();
+}
+
+void TrayUi::show(AddonLink::State state) {
+    state_ = state;
+    const bool available = state != AddonLink::State::Unavailable;
+    enabled_->setEnabled(available);
+    // Also when the state is unchanged: the action flips its own check mark on a click.
+    enabled_->setChecked(state == AddonLink::State::On);
+    settings_->setEnabled(available);
+    updateIcon();
+}
+
+void TrayUi::updateIcon() {
+    if (!icon_) {
+        return;
+    }
+    icon_->setIcon(tray_icon(state_ == AddonLink::State::On));
+    switch (state_) {
+        case AddonLink::State::On:
+            icon_->setToolTip(texts_.tooltipOn);
+            break;
+        case AddonLink::State::Off:
+            icon_->setToolTip(texts_.tooltipOff);
+            break;
+        case AddonLink::State::Unavailable:
+            icon_->setToolTip(texts_.tooltipUnavailable);
+            break;
     }
 }
 
-void TrayUi::showIcon() { icon_.emplace(); }
-void TrayUi::show(AddonLink::State) {}
-void TrayUi::updateIcon() {}
-void TrayUi::toggle() {}
+void TrayUi::toggle() {
+    if (state_ != AddonLink::State::Unavailable) {
+        link_.setEnabled(state_ == AddonLink::State::Off);
+    }
+}
 
 }  // namespace punto::tray
