@@ -343,6 +343,32 @@ fcitx::Key repeated(const fcitx::Key& key) {
     return fcitx::Key(key.sym(), key.states() | fcitx::KeyState::Repeat, key.code());
 }
 
+// The program name of the field every scenario starts with.
+constexpr const char* kProgram = "punto-test-app";
+
+// Makes `program` the only excluded program; an empty name empties the list.
+void set_excluded(fcitx::Instance& instance, const std::string& program) {
+    set_option(instance, program.empty() ? "ExcludedPrograms" : "ExcludedPrograms/0", program);
+}
+
+// The default keys of every hotkey option except `ConvertKeys`, also of options added later.
+std::vector<fcitx::Key> selection_hotkeys(fcitx::Instance& instance) {
+    fcitx::RawConfig config;
+    instance.addonManager().addon("punto")->getConfig()->save(config);
+    std::vector<fcitx::Key> keys;
+    for (const auto& option : config.subItems()) {
+        if (!option.ends_with("Keys") || option == "ConvertKeys") {
+            continue;
+        }
+        const auto list = config.get(option);
+        for (const auto& index : list->subItems()) {
+            const fcitx::Key key(list->get(index)->value());
+            keys.emplace_back(key.sym(), key.states(), kPause.code());
+        }
+    }
+    return keys;
+}
+
 // The option `Enabled` as Fcitx5 reports it; empty when the addon has no such option.
 std::string enabled_option(fcitx::Instance& instance) {
     fcitx::RawConfig config;
@@ -1403,6 +1429,122 @@ TEST_CASE("Number hotkey again restores the number") {
          }});
     CHECK(whileHeld.empty());
     CHECK(events == backspaces_then(35, "247-23"));
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Hotkey reaches a listed program") {
+    bool consumed = true;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_excluded(instance, kProgram);
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Selection hotkeys reach a listed program") {
+    std::vector<std::string> expected;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_excluded(instance, kProgram);
+             for (const auto& key : selection_hotkeys(instance)) {
+                 field.reportSelected("ghbdtn");
+                 field.press(key);
+                 expected.push_back("key " + fcitx::Key::keySymToString(key.sym()));
+             }
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(expected.size() >= 6);  // four actions, two of them with a second key
+    CHECK(events == expected);
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Program that is not listed is converted") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_excluded(instance, "another-app");
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events == backspaces_then(6, "привет"));
+}
+
+TEST_CASE("Text typed in a listed program is not converted") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_excluded(instance, kProgram);
+             field.type("ghbdtn");
+             set_excluded(instance, "");
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events.empty());
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Fcitx5 starts with a saved list") {
+    bool consumed = true;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }},
+        "[ExcludedPrograms]\n0=punto-test-app\n");
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
+}
+
+TEST_CASE("Listing a program finishes a started conversion") {
+    std::vector<std::string> atListing;
+    std::vector<std::string> afterDelay;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(kPause);
+             set_excluded(instance, kProgram);
+             atListing = field.events;
+         },
+         [&](fcitx::Instance&, Field& field) { afterDelay = field.events; }});
+    CHECK(atListing == backspaces_then(6, "привет"));
+    CHECK(afterDelay == atListing);
+}
+
+TEST_CASE("Settings change forgets the word") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             field.type("ghbdtn");
+             set_excluded(instance, "another-app");
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events.empty());
     CHECK(im == "keyboard-ru");
 }
 
