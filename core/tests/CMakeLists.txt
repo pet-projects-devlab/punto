@@ -6,6 +6,7 @@ add_executable(punto_core_tests
     guess_source_test.cpp
     last_word_test.cpp
     number_words_test.cpp
+    programs_test.cpp
     selection_test.cpp
     session_test.cpp
     text_transform_test.cpp
