@@ -246,7 +246,10 @@ void PuntoAddon::onFocusOut(fcitx::InputContext* ic) {
         flushPendingCommit();
     }
     onFocusChange();
-    outdatedReport_ = heldReport(ic);
+    // The nameless context Fcitx5 passes through between two fields holds no text.
+    if (auto report = heldReport(ic)) {
+        outdatedReport_ = std::move(report);
+    }
 }
 
 void PuntoAddon::onFocusChange() {
@@ -273,7 +276,14 @@ void PuntoAddon::onReport(fcitx::InputContext* ic) {
         return;
     }
     newReport_ = true;
-    selection_.report(!report->text.empty(), report->cursor != report->anchor);
+    passReport(*report);
+}
+
+void PuntoAddon::passReport(const Report& report) {
+    // Fcitx5 may repeat the text of the previous field after this one got the focus.
+    if (report.text.empty() || report != outdatedReport_) {
+        selection_.report(!report.text.empty(), report.cursor != report.anchor);
+    }
 }
 
 std::optional<PuntoAddon::Report> PuntoAddon::heldReport(fcitx::InputContext* ic) {
@@ -303,9 +313,9 @@ FieldState PuntoAddon::fieldState(fcitx::InputContext* ic) {
     field.password = ic->capabilityFlags().test(fcitx::CapabilityFlag::Password);
     auto report = heldReport(ic);
     // Until this field reports, Fcitx5 may still hold the text of the previous one. A different text is
-    // a report that arrived before the focus.
-    if (report && (newReport_ || report != outdatedReport_)) {
-        selection_.report(!report->text.empty(), report->cursor != report->anchor);
+    // a report that arrived before the focus; an empty one is taken for that too (a terminal).
+    if (report && (newReport_ || report->text.empty() || report != outdatedReport_)) {
+        passReport(*report);
         field.text = std::move(report->text);
         field.cursor = report->cursor;
         field.anchor = report->anchor;

@@ -126,6 +126,8 @@ private:
     };
     // The text Fcitx5 holds for `ic`; it may be left from the previous field.
     static std::optional<Report> heldReport(fcitx::InputContext* ic);
+    // Tells `selection_` what the field reported, unless it may be the outdated text.
+    void passReport(const Report& report);
     // An outdated text that Fcitx5 may still hold: of the field that lost the focus last, or from before
     // the last replacement; and whether a report arrived since then.
     std::optional<Report> outdatedReport_;
