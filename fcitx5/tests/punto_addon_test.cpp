@@ -121,10 +121,11 @@ public:
     // Presses the modifier key `modifier` and keeps it held; not recorded in `events`.
     void hold(fcitx::KeySym modifier) { send(key_with_code(modifier), false); }
 
-    // Releases the modifier key `modifier`; as in a real session, its own state is still set.
-    void release(fcitx::KeySym modifier) {
+    // Releases the modifier key `modifier` while `others` stay held; as in a real session, its own state is
+    // still set.
+    void release(fcitx::KeySym modifier, fcitx::KeyStates others = fcitx::KeyStates()) {
         const auto key = key_with_code(modifier);
-        send(fcitx::Key(modifier, fcitx::Key::keySymToStates(modifier), key.code()), true);
+        send(fcitx::Key(modifier, fcitx::Key::keySymToStates(modifier) | others, key.code()), true);
     }
 
     // Presses `sym` with the modifier key `modifier` held around it.
@@ -132,6 +133,16 @@ public:
         hold(modifier);
         const bool consumed = press(with_modifier(modifier, sym));
         release(modifier);
+        return consumed;
+    }
+
+    // Presses the number to words hotkey: `sym` with Ctrl and Shift held around it.
+    bool pressNumberHotkey(fcitx::KeySym sym = FcitxKey_Pause) {
+        hold(FcitxKey_Control_L);
+        hold(FcitxKey_Shift_L);
+        const bool consumed = press(fcitx::Key(sym, fcitx::KeyState::Ctrl_Shift, key_with_code(sym).code()));
+        release(FcitxKey_Shift_L, fcitx::KeyState::Ctrl);
+        release(FcitxKey_Control_L);
         return consumed;
     }
 
@@ -1254,4 +1265,141 @@ TEST_CASE("Late text of the previous field does not hide a terminal") {
     CHECK(late.empty());
     CHECK(fromTerminal.empty());
     CHECK(sameText == std::vector<std::string>{"commit привет"});
+}
+
+TEST_CASE("Ctrl Shift Pause writes the amount in Russian words") {
+    for (const auto sym : {FcitxKey_Pause, FcitxKey_Break}) {
+        bool consumed = false;
+        std::vector<std::string> events;
+        std::string im;
+        run({[&](fcitx::Instance&, Field& field) {
+                 field.switchTo("keyboard-ru");
+                 field.reportSelected("247-23");
+                 consumed = field.pressNumberHotkey(sym);
+             },
+             [&](fcitx::Instance&, Field& field) {
+                 events = field.events;
+                 im = field.im();
+             }});
+        CHECK(consumed);
+        CHECK(events == std::vector<std::string>{"commit Двести сорок семь рублей 23 копейки"});
+        CHECK(im == "keyboard-ru");
+    }
+}
+
+TEST_CASE("Ctrl Shift Pause writes the amount in English words") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportSelected("$247-23");
+        field.pressNumberHotkey();
+        events = field.events;
+        im = field.im();
+    }});
+    CHECK(events == std::vector<std::string>{"commit Two hundred forty-seven dollars 23 cents"});
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Number hotkey with nothing to write does nothing") {
+    std::vector<bool> consumed;
+    std::vector<std::string> ims;
+    std::vector<std::string> events;
+    const auto press = [&](Field& field) {
+        consumed.push_back(field.pressNumberHotkey());
+        ims.push_back(field.im());
+    };
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportNothingSelected();
+             press(field);
+             field.reportSelected("abc");
+             press(field);
+             field.reportSelected("247");
+             field.switchTo("punto-test-other");
+             press(field);
+             field.switchTo("keyboard-us");
+             field.ic().setCapabilityFlags(field.ic().capabilityFlags() | fcitx::CapabilityFlag::Password);
+             field.reportSelected("247");
+             press(field);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(consumed == std::vector<bool>(4, true));
+    CHECK(ims == std::vector<std::string>{"keyboard-us", "keyboard-us", "punto-test-other", "keyboard-us"});
+    CHECK(events.empty());
+}
+
+TEST_CASE("Number hotkey reaches the application when off") {
+    bool consumed = true;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_enabled(instance, false);
+             field.reportSelected("247");
+             consumed = field.pressNumberHotkey();
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
+}
+
+TEST_CASE("Changed number hotkey works") {
+    bool f12Consumed = false;
+    std::vector<std::string> events;
+    bool pauseConsumed = true;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        set_option(instance, "NumberToWordsKeys/0", "F12");
+        field.reportSelected("247");
+        f12Consumed = field.press(key_with_code(FcitxKey_F12));
+        events = field.events;
+        pauseConsumed = field.pressNumberHotkey();
+    }});
+    CHECK(f12Consumed);
+    CHECK(events == std::vector<std::string>{"commit Two hundred forty-seven"});
+    CHECK_FALSE(pauseConsumed);
+}
+
+TEST_CASE("Holding the number hotkey acts once") {
+    std::vector<bool> consumed;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+             const fcitx::Key hotkey(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift, kPause.code());
+             field.reportSelected("247");
+             field.hold(FcitxKey_Control_L);
+             field.hold(FcitxKey_Shift_L);
+             consumed.push_back(field.pressOnly(hotkey));
+             field.reportNothingSelected();
+             consumed.push_back(field.pressOnly(repeated(hotkey)));
+             consumed.push_back(field.press(repeated(hotkey)));
+             field.release(FcitxKey_Shift_L, fcitx::KeyState::Ctrl);
+             field.release(FcitxKey_Control_L);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(consumed == std::vector<bool>(3, true));
+    CHECK(events == std::vector<std::string>{"commit Two hundred forty-seven"});
+}
+
+TEST_CASE("Number hotkey again restores the number") {
+    std::vector<std::string> whileHeld;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.switchTo("keyboard-ru");
+             field.reportSelected("247-23");
+             field.pressNumberHotkey();
+             field.reportNothingSelected();
+             field.events.clear();
+             field.hold(FcitxKey_Control_L);
+             field.hold(FcitxKey_Shift_L);
+             field.press(fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift, kPause.code()));
+             field.release(FcitxKey_Shift_L, fcitx::KeyState::Ctrl);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             whileHeld = field.events;
+             field.release(FcitxKey_Control_L);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(whileHeld.empty());
+    CHECK(events == backspaces_then(35, "247-23"));
+    CHECK(im == "keyboard-ru");
 }
