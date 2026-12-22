@@ -145,3 +145,62 @@ TEST_CASE("Keys that keep the primary selection") {
     CHECK_FALSE(outdates_primary(KeyInput{'c', true, false, false, "c"}));
     CHECK_FALSE(outdates_primary(KeyInput{0x6D3, true, false, false, "с"}));  // Cyrillic_es
 }
+
+TEST_CASE("Selection converts by its letters") {
+    Selection selection;
+    const auto command =
+        selection.request(SelectionAction::Convert, selected_in("", "ghbdtn", ""), Layout::Ru);
+    REQUIRE(command);
+    CHECK(command->insert == "привет");
+    CHECK(command->erase == 0);
+    CHECK(command->switch_to == Layout::Ru);
+}
+
+TEST_CASE("Selection without letters converts from the active layout") {
+    Selection selection;
+    const auto command = selection.request(SelectionAction::Convert, selected_in("", ",", ""), Layout::Us);
+    REQUIRE(command);
+    CHECK(command->insert == "б");
+    CHECK(command->switch_to == Layout::Ru);
+}
+
+TEST_CASE("Selection case is inverted") {
+    Selection selection;
+    const auto command = selection.request(SelectionAction::InvertCase, with_primary("pRIVET Мир"), Layout::Us);
+    REQUIRE(command);
+    CHECK(command->insert == "Privet мИР");
+    CHECK(command->erase == 0);
+    CHECK_FALSE(command->switch_to);
+}
+
+TEST_CASE("Selection is transliterated") {
+    Selection selection;
+    const auto command = selection.request(SelectionAction::Transliterate, with_primary("привет"), Layout::Ru);
+    REQUIRE(command);
+    CHECK(command->insert == "privet");
+    CHECK(command->erase == 0);
+    CHECK_FALSE(command->switch_to);
+}
+
+TEST_CASE("Other input method allows case change only without conversion") {
+    Selection selection;
+    const auto field = selected_in("", "ghbdtn", "");
+    CHECK_FALSE(selection.request(SelectionAction::Convert, field, std::nullopt));
+    const auto command = selection.request(SelectionAction::InvertCase, field, std::nullopt);
+    REQUIRE(command);
+    CHECK(command->insert == "GHBDTN");
+    CHECK_FALSE(command->switch_to);
+}
+
+TEST_CASE("Unchanged selection is left alone") {
+    Selection selection;
+    CHECK_FALSE(selection.request(SelectionAction::InvertCase, with_primary("123"), Layout::Us));
+    CHECK_FALSE(selection.request(SelectionAction::Convert, with_primary("123"), Layout::Us));
+    // Only the line break would differ, and it is the same line break.
+    CHECK_FALSE(selection.request(SelectionAction::InvertCase, with_primary("1\r\n2"), Layout::Us));
+}
+
+TEST_CASE("Empty result is left alone") {
+    Selection selection;
+    CHECK_FALSE(selection.request(SelectionAction::Transliterate, with_primary("ъь"), Layout::Us));
+}
