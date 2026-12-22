@@ -53,8 +53,8 @@ in one input method group.
 
 ## Building from source
 
-You need CMake 3.25+, a C++20 compiler, the Fcitx5 development files (5.1.7+), Qt 6.4+ (Widgets, DBus) for the
-tray program and Catch2 v3 for the tests.
+You need CMake 3.25+, a C++20 compiler, gettext, the Fcitx5 development files (5.1.7+), Qt 6.4+ (Widgets, DBus)
+for the tray program and Catch2 v3 for the tests.
 
 ```bash
 cmake -S . -B build -G Ninja -DPUNTO_TRAY=ON

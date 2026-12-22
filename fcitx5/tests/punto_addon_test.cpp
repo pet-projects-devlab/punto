@@ -10,6 +10,7 @@
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/testing.h>
 #include <fcitx-utils/utf8.h>
+#include <fcitx/addoninfo.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontext.h>
@@ -25,6 +26,7 @@
 #include <fcitx-utils/standardpath.h>
 #endif
 
+#include <algorithm>
 #include <clocale>
 #include <cstdint>
 #include <cstdlib>
@@ -38,6 +40,21 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <dlfcn.h>
+#include <libintl.h>
+
+// The translations are not installed when the tests run, so the directory the addon registers for its
+// domain is replaced by the one of the build tree. The linker makes Fcitx5 call this definition instead of
+// the one of the C library.
+extern "C" char* bindtextdomain(const char* domain, const char* dir) noexcept {
+    static const auto original =
+        reinterpret_cast<char* (*)(const char*, const char*)>(dlsym(RTLD_NEXT, "bindtextdomain"));
+    if (dir != nullptr && std::string_view(domain) == "fcitx5-punto") {
+        dir = PUNTO_TEST_TRANSLATION_DIR;
+    }
+    return original(domain, dir);
+}
 
 namespace {
 
@@ -418,6 +435,28 @@ std::string enabled_option(fcitx::Instance& instance) {
     instance.addonManager().addon("punto")->getConfig()->save(config);
     const auto* value = config.valueByPath("Enabled");
     return value != nullptr ? *value : "";
+}
+
+// Name and label of an option.
+using Labels = std::vector<std::pair<std::string, std::string>>;
+
+// The labels of all options in the settings, as Fcitx5 passes them to the settings program.
+Labels option_labels(fcitx::Instance& instance) {
+    fcitx::RawConfig description;
+    instance.addonManager().addon("punto")->getConfig()->dumpDescription(description);
+    Labels labels;
+    const auto options = description.get("PuntoConfig");
+    REQUIRE(options != nullptr);
+    for (const auto& option : options->subItems()) {
+        const auto* label = options->valueByPath(option + "/Description");
+        labels.emplace_back(option, label != nullptr ? *label : "");
+    }
+    return labels;
+}
+
+// Whether `text` has a letter outside ASCII, as every Russian text has.
+bool is_russian(const std::string& text) {
+    return std::ranges::any_of(text, [](char c) { return static_cast<unsigned char>(c) >= 0x80; });
 }
 
 }  // namespace
@@ -1712,6 +1751,14 @@ TEST_CASE("Incomplete request changes nothing") {
 }
 
 #ifdef PUNTO_TEST_LOCALE_DIR
+// Makes the test program show texts as on a Russian system.
+void use_russian_texts() {
+    REQUIRE(setenv("LOCPATH", PUNTO_TEST_LOCALE_DIR, 1) == 0);
+    REQUIRE(unsetenv("LANGUAGE") == 0);
+    REQUIRE(std::setlocale(LC_CTYPE, "ru_RU.UTF-8") != nullptr);
+    REQUIRE(std::setlocale(LC_MESSAGES, "ru_RU.UTF-8") != nullptr);
+}
+
 TEST_CASE("Decimal separator comes from the locale") {
     REQUIRE(setenv("LOCPATH", PUNTO_TEST_LOCALE_DIR, 1) == 0);
     REQUIRE(std::setlocale(LC_NUMERIC, "ru_RU.UTF-8") != nullptr);
@@ -1730,4 +1777,46 @@ TEST_CASE("Decimal separator comes from the locale") {
     CHECK(comma == std::vector<std::string>{"commit Двести сорок семь рублей 23 копейки"});
     CHECK(dot.empty());
 }
+
+TEST_CASE("Settings are Russian on a Russian system") {
+    use_russian_texts();
+    Labels labels;
+    run({[&](fcitx::Instance& instance, Field&) { labels = option_labels(instance); }});
+    REQUIRE_FALSE(labels.empty());
+    CHECK(labels.front().second == "Включено");
+    for (const auto& [option, label] : labels) {
+        INFO(option << ": " << label);
+        CHECK(is_russian(label));
+    }
+}
+
+TEST_CASE("Addon list describes Punto in the system language") {
+    use_russian_texts();
+    std::string name;
+    std::string russian;
+    std::string english;
+    run({[&](fcitx::Instance& instance, Field&) {
+        const auto* info = instance.addonManager().addonInfo("punto");
+        name = info->name().match();
+        russian = info->comment().match();
+        REQUIRE(std::setlocale(LC_MESSAGES, "C") != nullptr);
+        english = info->comment().match();
+    }});
+    CHECK(name == "Punto");
+    INFO(russian);
+    CHECK(is_russian(russian));
+    CHECK(english == "Converts the last word typed in the wrong layout");
+}
 #endif
+
+TEST_CASE("Settings are English on other systems") {
+    Labels labels;
+    run({[&](fcitx::Instance& instance, Field&) { labels = option_labels(instance); }});
+    REQUIRE_FALSE(labels.empty());
+    CHECK(labels.front().second == "Enabled");
+    for (const auto& [option, label] : labels) {
+        INFO(option << ": " << label);
+        CHECK_FALSE(label.empty());
+        CHECK_FALSE(is_russian(label));
+    }
+}

@@ -337,6 +337,14 @@ addon_checks() {
         fail "Package installs the addon and the license"
     fi
 
+    # The file list, not the file system: container images leave translations out when they install packages.
+    if (set -- "$PKGNAME" && eval "$LIST_FILES") | grep -x /usr/share/locale/ru/LC_MESSAGES/fcitx5-punto.mo &&
+        grep '^Comment\[ru\]=' "$addondir/punto.conf"; then
+        pass "Addon package contains the Russian translation"
+    else
+        fail "Addon package contains the Russian translation"
+    fi
+
     present=$(while IFS= read -r f; do if [[ -e $f || -L $f ]]; then echo "$f"; fi; done <<< "$TRAY_FILES")
     if [[ -z $present ]] && ! is_installed "$TRAY_PKGNAME"; then
         pass "Addon package has no tray files"

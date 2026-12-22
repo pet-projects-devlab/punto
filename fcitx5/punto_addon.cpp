@@ -1,6 +1,7 @@
 #include "punto_addon.hpp"
 
 #include <fcitx-config/iniparser.h>
+#include <fcitx-utils/i18n.h>
 #include <fcitx-utils/log.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/inputcontext.h>
@@ -509,6 +510,7 @@ void PuntoAddon::flushPendingCommit() {
 }
 
 fcitx::AddonInstance* PuntoAddonFactory::create(fcitx::AddonManager* manager) {
+    fcitx::registerDomain(FCITX_GETTEXT_DOMAIN, FCITX_INSTALL_LOCALEDIR);
     return new PuntoAddon(manager->instance());
 }
 

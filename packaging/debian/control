@@ -4,6 +4,7 @@ Priority: optional
 Maintainer: Pet Projects <pet.projects@devlab.by>
 Build-Depends: debhelper-compat (= 13),
                cmake,
+               gettext,
                libfcitx5core-dev,
                libfcitx5config-dev,
                libfcitx5utils-dev,

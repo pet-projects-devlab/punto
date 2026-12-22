@@ -1,0 +1,2 @@
+# The gettext tools read these files on Linux, also from a Windows checkout.
+* text eol=lf

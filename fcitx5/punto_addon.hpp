@@ -8,6 +8,7 @@
 #include <fcitx-config/option.h>
 #include <fcitx-config/rawconfig.h>
 #include <fcitx-utils/handlertable.h>
+#include <fcitx-utils/i18n.h>
 #include <fcitx-utils/key.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
@@ -28,43 +29,44 @@
 
 namespace punto::fcitx5 {
 
+// The labels are translated when the object is created: the text domain must be registered before.
 FCITX_CONFIGURATION(PuntoConfig,
-                    fcitx::Option<bool> enabled{this, "Enabled", "Enabled", true};
+                    fcitx::Option<bool> enabled{this, "Enabled", _("Enabled"), true};
                     fcitx::KeyListOption convertKeys{this,
                                                      "ConvertKeys",
-                                                     "Convert last word",
+                                                     _("Convert last word"),
                                                      {fcitx::Key(FcitxKey_Pause)},
                                                      fcitx::KeyListConstrain(
                                                          {fcitx::KeyConstrainFlag::AllowModifierLess})};
                     fcitx::KeyListOption convertSelectionKeys{
                         this,
                         "ConvertSelectionKeys",
-                        "Convert selection",
+                        _("Convert selection"),
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Shift)},
                         fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
                     fcitx::KeyListOption invertCaseKeys{
                         this,
                         "InvertCaseKeys",
-                        "Change case of selection",
+                        _("Change case of selection"),
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Alt)},
                         fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
                     // Ctrl+Pause usually arrives as Ctrl+Break.
                     fcitx::KeyListOption transliterateKeys{
                         this,
                         "TransliterateKeys",
-                        "Transliterate selection",
+                        _("Transliterate selection"),
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl),
                          fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl)},
                         fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
                     fcitx::KeyListOption numberToWordsKeys{
                         this,
                         "NumberToWordsKeys",
-                        "Number to words",
+                        _("Number to words"),
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift),
                          fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl_Shift)},
                         fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
                     fcitx::Option<std::vector<std::string>> excludedPrograms{
-                        this, "ExcludedPrograms", "Do not work in these programs"};);
+                        this, "ExcludedPrograms", _("Do not work in these programs")};);
 
 // The last used program, for the tray: never saved and not in the settings window.
 FCITX_CONFIGURATION(ProgramConfig, fcitx::Option<std::string> name{this, "Name", "Name"};
