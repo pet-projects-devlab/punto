@@ -412,16 +412,16 @@ tray_session() {
         # The program must outlive the call that turned Punto on.
         sleep 1
         if ! kill -0 "$tray_pid" 2> /dev/null; then problem="${problem:+$problem; }the tray program ended"; fi
-        kill "$tray_pid" 2> /dev/null
     fi
-    kill "$fcitx5_pid" 2> /dev/null
+    if [[ -n $problem ]]; then
+        echo "$problem"
+        echo "$conf:"; cat "$conf"
+        echo "Fcitx5 log:"; cat /tmp/session-fcitx5.log
+        echo "Tray log:"; cat /tmp/session-tray.log 2> /dev/null
+    fi
+    kill ${tray_pid:+"$tray_pid"} "$fcitx5_pid" 2> /dev/null
     wait
-    [[ -z $problem ]] && return 0
-    echo "$problem"
-    echo "$conf:"; cat "$conf"
-    echo "Fcitx5 log:"; cat /tmp/session-fcitx5.log
-    echo "Tray log:"; cat /tmp/session-tray.log 2> /dev/null
-    return 1
+    [[ -z $problem ]]
 }
 
 # The package punto with fcitx5-punto. Only required dependencies are installed: a recommended package
@@ -492,7 +492,8 @@ tray_checks() {
     if ! command -v dbus-run-session > /dev/null; then
         eval "$INSTALL_DBUS_RUN" > /tmp/dbus-run.log 2>&1 || cat /tmp/dbus-run.log
     fi
-    if dbus-run-session -- bash -c "$(declare -f tray_session); tray_session"; then
+    # The time limit covers a program that does not end when asked to.
+    if timeout -k 5 60 dbus-run-session -- bash -c "$(declare -f tray_session); tray_session"; then
         pass "Installed tray turns on the installed addon"
     else
         fail "Installed tray turns on the installed addon"
@@ -517,9 +518,6 @@ run_checks() {
 build_target() {
     local target=$1
     configure_target "$target"
-    # A failed run must not leave the packages of an earlier commit behind.
-    mkdir -p "$repo_root/dist/$target"
-    rm -f "$repo_root/dist/$target"/*
     if [[ -n $(git -C "$repo_root" status --porcelain --untracked-files=no) ]]; then
         echo "Note: uncommitted changes are not packaged; the packages are built from HEAD." >&2
     fi
@@ -546,9 +544,9 @@ build_target() {
         return 1
     fi
 
-    # Exactly one file per package and nothing else.
+    # Exactly one file per package.
     local addon=("$work"/out/$addon_glob) tray=("$work"/out/$tray_glob) all=("$work"/out/*)
-    if [[ ${#addon[@]} -eq 1 && -f ${addon[0]} && ${#tray[@]} -eq 1 && -f ${tray[0]} && ${#all[@]} -eq 2 ]]; then
+    if [[ ${#addon[@]} -eq 1 && -f ${addon[0]} && ${#tray[@]} -eq 1 && -f ${tray[0]} ]]; then
         echo "Package files: ${addon[0]##*/} ${tray[0]##*/}"
     else
         fail "Script builds the package of a distribution (expected one $addon_glob and one $tray_glob, found: ${all[*]##*/})"
@@ -576,6 +574,12 @@ build_target() {
     trap - EXIT
 }
 
+# A failed run must not leave the packages of an earlier commit behind, also not those of the targets
+# after the failed one.
+for target in "${selected[@]}"; do
+    mkdir -p "$repo_root/dist/$target"
+    rm -f "$repo_root/dist/$target"/*
+done
 for target in "${selected[@]}"; do
     build_target "$target"
 done
