@@ -62,7 +62,9 @@ FCITX_CONFIGURATION(PuntoConfig,
                         "Number to words",
                         {fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift),
                          fcitx::Key(FcitxKey_Break, fcitx::KeyState::Ctrl_Shift)},
-                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};);
+                        fcitx::KeyListConstrain({fcitx::KeyConstrainFlag::AllowModifierLess})};
+                    fcitx::Option<std::vector<std::string>> excludedPrograms{
+                        this, "ExcludedPrograms", "Do not work in these programs"};);
 
 // The Punto module: converts the last typed word or changes the selected text on a hotkey and switches
 // between the input methods `keyboard-us` and `keyboard-ru`.
@@ -75,17 +77,19 @@ public:
     void reloadConfig() override;
 
 private:
-    // Makes a changed configuration effective: turned off, the addon finishes a started conversion and
-    // forgets the tracked word.
+    // Makes a changed configuration effective: finishes a started conversion and forgets the tracked word.
     void applyConfig();
+    // Whether Punto works in the field `ic`: it is on and the program of the field is not excluded. The one
+    // check of all event handlers.
+    bool worksIn(const fcitx::InputContext* ic) const;
     void onKeyBeforeInputMethod(fcitx::KeyEvent& event);
     void onKeyAfterInputMethod(fcitx::KeyEvent& event);
     void convert(fcitx::InputContext* ic);
-    void onCommit(const std::string& text);
-    void onFocusIn();
+    void onCommit(const fcitx::InputContext* ic, const std::string& text);
+    void onFocusIn(const fcitx::InputContext* ic);
     void onFocusOut(fcitx::InputContext* ic);
     // What both focus events have in common.
-    void onFocusChange();
+    void onFocusChange(const fcitx::InputContext* ic);
     // The field was reset or its layout switched by someone else.
     void onReset();
     // The field reported its text.
