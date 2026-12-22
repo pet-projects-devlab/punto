@@ -110,6 +110,23 @@ PY
     esac
 }
 
+# In LibreOffice the hotkeys change nothing, whether the word was selected with the keyboard or the mouse.
+check_writer() {
+    local modifier layouts="" before
+    before=$(tr '\n' '|' <<< "$TEXT")
+    for modifier in $SHIFT $ALT $CTRL; do
+        focused; set_im keyboard-us
+        to_line 1; keys $RIGHT $RIGHT $RIGHT; ydotool key $CTRL:1 $SHIFT:1 $RIGHT:1 $RIGHT:0 $SHIFT:0 $CTRL:0; sleep 0.4
+        hotkey "$modifier"; layouts+="$(im) "
+        # shellcheck disable=SC2086
+        drag ${DRAG:-126 262 168}; [ "$modifier" = $SHIFT ] && shot selected
+        hotkey "$modifier"; layouts+="$(im) "
+    done
+    shot result
+    check "LibreOffice text is not changed (text)" "${before%|}" "$(to_line 1; keys 57 14; read_text)"
+    check "LibreOffice text is not changed (layout)" "$(repeat keyboard-us 6 | tr '\n' ' ')" "$layouts"
+}
+
 check_document() {
     local line=1 modifier layouts=""
     for modifier in $SHIFT $ALT $CTRL; do
@@ -124,8 +141,8 @@ check_document() {
     focused; set_im keyboard-us
     select_two_lines 9; hotkey $SHIFT; hotkey $SHIFT
     # Nothing selected: the letter typed after Alt+Pause must reach the text, not a menu.
-    focused; set_im keyboard-us
-    to_line 11; keys $END
+    focused; set_im keyboard-us; shot before
+    to_line 11; keys $END; shot atend
     hotkey $ALT; keys 16
     sleep 0.5; shot result
     focused
@@ -143,24 +160,33 @@ check_document() {
     check "Firefox menu stays closed ($APP)" "endq" "${all[10]:-}"
 }
 
-# Moves the pointer onto the first word of the terminal.
-point_at_word() {
+# Moves the pointer to a position in the window, at most <tolerance> away.
+point_at() { # <x> <y> <tolerance>
     local since x y cx cy dx dy i
-    for i in 1 2 3 4 5 6; do
+    for i in 1 2 3 4 5 6 7 8 9 10; do
         since=$(date '+%Y-%m-%d %H:%M:%S')
         kwin_js "const w=workspace.activeWindow; print('PUNTO_POS '+Math.round(w.clientGeometry.x)+' '+Math.round(w.clientGeometry.y)+' '+Math.round(workspace.cursorPos.x)+' '+Math.round(workspace.cursorPos.y));"
         read -r _ x y cx cy < <(journalctl --user --since "$since" --no-pager -o cat | grep -o 'PUNTO_POS.*' | tail -1)
-        dx=$((x + 22 - cx)) dy=$((y + ${TOP:-70} - cy))
-        [ ${dx#-} -le 5 ] && [ ${dy#-} -le 5 ] && return 0
-        ydotool mousemove -x $((dx / 2)) -y $((dy / 2)); sleep 0.1
+        dx=$((x + $1 - cx)) dy=$((y + $2 - cy))
+        [ ${dx#-} -le "$3" ] && [ ${dy#-} -le "$3" ] && return 0
+        ydotool mousemove -x $(((dx + dx % 2) / 2)) -y $(((dy + dy % 2) / 2)); sleep 0.1
     done
-    die "the pointer did not reach the word"
+    die "the pointer did not reach $1,$2 (off by $dx,$dy)"
+}
+
+# Selects with the mouse from <x1>,<y> to <x2>,<y>.
+drag() { # <x1> <y> <x2>
+    local i
+    point_at "$1" "$2" 3; focused
+    ydotool click 0x40 >/dev/null; sleep 0.1
+    for ((i = 0; i < (($3 - $1) / 6); i++)); do ydotool mousemove -x 3 -y 0; sleep 0.08; done
+    ydotool click 0x80 >/dev/null; sleep 0.5
 }
 
 check_konsole() {
     set_im keyboard-us; focused
     type_text "ghbdtn"; sleep 0.4
-    point_at_word; focused
+    point_at 22 "${TOP:-70}" 5; focused
     ydotool click 0xC0 >/dev/null; ydotool click 0xC0 >/dev/null; sleep 0.7
     shot selected   # shows that the word is selected
     hotkey $SHIFT
@@ -171,7 +197,8 @@ check_konsole() {
 }
 
 case $APP in
-    kate | firefox | writer) ensure_ydotoold || exit 2; start_app; check_document ;;
+    kate | firefox) ensure_ydotoold || exit 2; start_app; check_document ;;
+    writer) ensure_ydotoold || exit 2; start_app; check_writer ;;
     konsole) ensure_ydotoold || exit 2; start_app; check_konsole ;;
     *) rm -rf "$WORK"; sed -n '2,14p' "$0"; exit 2 ;;
 esac

@@ -38,6 +38,12 @@ std::string with_line_feeds(std::string text) {
     return text;
 }
 
+// LibreOffice publishes a selection that grows (mouse drag, Shift+arrows) only once, with its first
+// character: replacing the whole selection by the converted part would lose text.
+bool publishes_partial_selection(std::string_view program) noexcept {
+    return program.starts_with("libreoffice") || program.starts_with("soffice");
+}
+
 bool is_copy_letter(std::uint32_t keysym) noexcept {
     return keysym == 'c' || keysym == 'C' || keysym == 0x6D3 || keysym == 0x6F3;  // Cyrillic es: 0x6D3, 0x6F3
 }
@@ -73,7 +79,7 @@ void Selection::end_undo() {
 }
 
 std::optional<std::string> Selection::selected_text(const FieldState& field) const {
-    if (field.password) {
+    if (field.password || publishes_partial_selection(field.program)) {
         return std::nullopt;
     }
     const std::string_view text = field.text;

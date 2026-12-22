@@ -299,6 +299,7 @@ std::optional<SelectionAction> PuntoAddon::selectionAction(const fcitx::Key& key
 
 FieldState PuntoAddon::fieldState(fcitx::InputContext* ic) {
     FieldState field;
+    field.program = ic->program();
     field.password = ic->capabilityFlags().test(fcitx::CapabilityFlag::Password);
     auto report = heldReport(ic);
     // Until this field reports, Fcitx5 may still hold the text of the previous one. A different text is

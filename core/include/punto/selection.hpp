@@ -67,7 +67,7 @@ private:
     };
 
     // The selected text of `field`: empty when nothing is selected, std::nullopt when the field must be
-    // left alone (a password field, a selection that may be reported only in part).
+    // left alone (a password field, LibreOffice, a selection that may be reported only in part).
     std::optional<std::string> selected_text(const FieldState& field) const;
 
     // The command that replaces the selected `original` by `result`, if that changes anything; remembers
