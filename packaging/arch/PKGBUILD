@@ -1,25 +1,24 @@
 # Maintainer: Pet Projects <pet.projects@devlab.by>
 #
 # Built by tools/package/build.sh, which sets pkgver from the project version and provides the source
-# tarball made from HEAD with `git archive`.
+# tarball made from HEAD with `git archive`. One build gives both packages; install them in one command.
 
-pkgname=fcitx5-punto
+pkgbase=fcitx5-punto
+pkgname=(fcitx5-punto punto)
 pkgver=0.2.0
 pkgrel=1
-pkgdesc='Fcitx5 addon that converts the last word typed in the wrong keyboard layout (RU/EN)'
 arch=(x86_64)
 license=(MIT)
-depends=(fcitx5)
-makedepends=(cmake catch2)
-install=fcitx5-punto.install
-source=("$pkgname-$pkgver.tar.gz")
+makedepends=(cmake catch2 fcitx5 qt6-base dbus)
+source=("$pkgbase-$pkgver.tar.gz")
 # The tarball is generated locally from the commit being packaged; there is no published checksum.
 sha256sums=('SKIP')
 
 build() {
-    cmake -S "$pkgname-$pkgver" -B build \
+    cmake -S "$pkgbase-$pkgver" -B build \
         -DCMAKE_INSTALL_PREFIX=/usr \
-        -DCMAKE_BUILD_TYPE=None
+        -DCMAKE_BUILD_TYPE=None \
+        -DPUNTO_TRAY=ON
     cmake --build build
 }
 
@@ -27,7 +26,22 @@ check() {
     ctest --test-dir build --output-on-failure
 }
 
-package() {
-    DESTDIR="$pkgdir" cmake --install build
-    install -Dm644 "$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+package_fcitx5-punto() {
+    pkgdesc='Fcitx5 addon that converts the last word typed in the wrong keyboard layout (RU/EN)'
+    depends=(fcitx5)
+    install=fcitx5-punto.install
+
+    DESTDIR="$pkgdir" cmake --install build/fcitx5
+    install -Dm644 "$pkgbase-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_punto() {
+    pkgdesc='Tray program that turns Punto, the keyboard layout converter for Fcitx5, on and off'
+    # The exact version: both packages are built together, and the tray relies on the addon's options.
+    depends=("fcitx5-punto=$pkgver-$pkgrel" fcitx5-configtool qt6-base hicolor-icon-theme)
+    install=punto.install
+    backup=(etc/xdg/autostart/punto.desktop)
+
+    DESTDIR="$pkgdir" cmake --install build/tray
+    install -Dm644 "$pkgbase-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

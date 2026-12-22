@@ -1,0 +1,7 @@
+post_install() {
+    echo "punto: log out and in again, or start Punto from the application menu."
+}
+
+post_upgrade() {
+    post_install
+}
