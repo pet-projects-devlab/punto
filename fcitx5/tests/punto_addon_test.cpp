@@ -296,6 +296,9 @@ void run(const std::vector<Step>& steps, const std::optional<std::string>& saved
 
 const fcitx::Key kPause = key_with_code(FcitxKey_Pause);
 
+// What the application gets when a selection hotkey is pressed with Alt.
+const std::vector<std::string> kControlTap{"forward Control_L", "forward release Control_L"};
+
 std::vector<std::string> backspaces_then(std::size_t count, const std::string& commit) {
     std::vector<std::string> events(count, "forward BackSpace");
     events.push_back("commit " + commit);
@@ -722,7 +725,9 @@ TEST_CASE("Alt Pause inverts the case of the selection") {
         im = field.im();
     }});
     CHECK(consumed);
-    CHECK(events == std::vector<std::string>{"commit Privet"});
+    auto expected = kControlTap;
+    expected.push_back("commit Privet");
+    CHECK(events == expected);
     CHECK(im == "keyboard-us");
 }
 
@@ -1118,4 +1123,42 @@ TEST_CASE("Long undo gives the application more time") {
     CHECK(events == backspaces_then(200, original));
     CHECK(delayUs >= 230'000);
     CHECK(delayUs < 1'000'000);
+}
+
+TEST_CASE("Control tap is forwarded with Alt") {
+    std::vector<std::string> nothingSelected;
+    std::vector<std::string> undo;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportNothingSelected();
+             field.pressWith(FcitxKey_Alt_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             nothingSelected = field.events;
+             field.reportSelected("pRIVET");
+             field.pressWith(FcitxKey_Alt_L, FcitxKey_Pause);
+             field.reportNothingSelected();
+             field.events.clear();
+             field.pressWith(FcitxKey_Alt_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { undo = field.events; }});
+    CHECK(nothingSelected == kControlTap);
+    // The tap does not cancel the undo that waits for the release of Alt.
+    auto expected = kControlTap;
+    const auto restored = backspaces_then(6, "pRIVET");
+    expected.insert(expected.end(), restored.begin(), restored.end());
+    CHECK(undo == expected);
+}
+
+TEST_CASE("No Control tap without Alt") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             field.reportNothingSelected();
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+             field.pressWith(FcitxKey_Control_L, FcitxKey_Pause);
+             // Ctrl held together with Alt already keeps the menu closed.
+             set_option(instance, "InvertCaseKeys/0", "Control+Alt+Pause");
+             field.press(fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Alt, 127));
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events.empty());
 }
