@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    echo "punto: log out and in again, or start Punto from the application menu."
+fi
+
+#DEBHELPER#
+
+exit 0
