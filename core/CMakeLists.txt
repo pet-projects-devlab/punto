@@ -2,6 +2,7 @@ add_library(punto_core STATIC
     src/last_word.cpp
     src/layout.cpp
     src/session.cpp
+    src/text_transform.cpp
     src/utf8.cpp
 )
 add_library(punto::core ALIAS punto_core)

@@ -1,6 +1,7 @@
 #include <punto/layout.hpp>
 
 #include "key_table.hpp"
+#include "letters.hpp"
 #include "utf8.hpp"
 
 #include <cstddef>
@@ -57,10 +58,9 @@ std::optional<Layout> guess_source(std::string_view utf8) {
             continue;
         }
         const char32_t c = d.code_point;
-        if ((c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z')) {
+        if (detail::is_latin(c)) {
             ++latin;
-        } else if ((c >= U'а' && c <= U'я') || (c >= U'А' && c <= U'Я') || c == U'ё' ||
-                   c == U'Ё') {
+        } else if (detail::is_russian(c)) {
             ++russian;
         }
     }

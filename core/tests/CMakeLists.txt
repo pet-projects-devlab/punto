@@ -6,6 +6,7 @@ add_executable(punto_core_tests
     guess_source_test.cpp
     last_word_test.cpp
     session_test.cpp
+    text_transform_test.cpp
 )
 target_link_libraries(punto_core_tests PRIVATE punto::core punto_warnings Catch2::Catch2WithMain)
 
