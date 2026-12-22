@@ -24,6 +24,7 @@
 namespace punto::fcitx5 {
 
 FCITX_CONFIGURATION(PuntoConfig,
+                    fcitx::Option<bool> enabled{this, "Enabled", "Enabled", true};
                     fcitx::KeyListOption convertKeys{this,
                                                      "ConvertKeys",
                                                      "Convert last word",
@@ -42,6 +43,9 @@ public:
     void reloadConfig() override;
 
 private:
+    // Makes a changed configuration effective: turned off, the addon finishes a started conversion and
+    // forgets the tracked word.
+    void applyConfig();
     void onKeyBeforeInputMethod(fcitx::KeyEvent& event);
     void onKeyAfterInputMethod(fcitx::KeyEvent& event);
     void convert(fcitx::InputContext* ic);

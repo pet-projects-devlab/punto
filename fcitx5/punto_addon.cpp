@@ -56,6 +56,14 @@ KeyInput key_input(const fcitx::Key& key) {
 }  // namespace
 
 PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
+    // Before the first reloadConfig(): a configuration saved as off flushes the pending commit.
+    commitTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs, kTimerAccuracyUs,
+        [this](fcitx::EventSourceTime*, std::uint64_t) {
+            guarded([&] { flushPendingCommit(); });
+            return true;
+        });
+    commitTimer_->setEnabled(false);
     reloadConfig();
     watchers_.push_back(instance_->watchEvent(
         fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
@@ -92,22 +100,27 @@ PuntoAddon::PuntoAddon(fcitx::Instance* instance) : instance_(instance) {
         [this](fcitx::Event& event) {
             guarded([&] { onCommit(static_cast<fcitx::CommitStringEvent&>(event).text()); });
         }));
-    commitTimer_ = instance_->eventLoop().addTimeEvent(
-        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + kCommitDelayUs, kTimerAccuracyUs,
-        [this](fcitx::EventSourceTime*, std::uint64_t) {
-            guarded([&] { flushPendingCommit(); });
-            return true;
-        });
-    commitTimer_->setEnabled(false);
 }
 
 void PuntoAddon::setConfig(const fcitx::RawConfig& config) {
     config_.load(config, true);
+    applyConfig();
     fcitx::safeSaveAsIni(config_, kConfigFile);
 }
 
 void PuntoAddon::reloadConfig() {
     fcitx::readAsIni(config_, kConfigFile);
+    applyConfig();
+}
+
+void PuntoAddon::applyConfig() {
+    if (*config_.enabled) {
+        return;
+    }
+    // The BackSpaces of a started conversion have already been sent, so its text must follow.
+    flushPendingCommit();
+    session_.reset();
+    lastKeyText_.clear();
 }
 
 void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
@@ -117,6 +130,9 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     // Own commits of the previous key were delivered when its event blocker ended, and timer commits
     // are delivered at once; anything still expected now was lost or changed (e.g. by a commit filter).
     ownCommits_.clear();
+    if (!*config_.enabled) {
+        return;
+    }
     lastKeyText_.clear();
     // A key pressed before the delayed commit gets the converted text in front of it.
     flushPendingCommit();
@@ -128,7 +144,7 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
 }
 
 void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
-    if (event.isRelease() || event.filtered()) {
+    if (!*config_.enabled || event.isRelease() || event.filtered()) {
         return;
     }
     const auto input = key_input(event.key());
@@ -139,6 +155,9 @@ void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {
 void PuntoAddon::onCommit(const std::string& text) {
     if (!ownCommits_.empty() && ownCommits_.front() == text) {
         ownCommits_.pop_front();
+        return;
+    }
+    if (!*config_.enabled) {
         return;
     }
     if (!lastKeyText_.empty() && lastKeyText_ == text) {

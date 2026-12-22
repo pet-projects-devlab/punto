@@ -144,6 +144,8 @@ public:
         std::filesystem::create_directory(dir_ / "conf");
         std::ofstream(dir_ / "conf" / "punto.conf") << puntoConf;
         setenv("FCITX_CONFIG_HOME", dir_.c_str(), 1);
+        setenv("FCITX_DATA_HOME", dir_.c_str(), 1);
+        unsetenv("SKIP_FCITX_USER_PATH");  // set by setupTestingEnvironment(): it hides the user's files
     }
     ~ConfigHome() {
         std::error_code ignored;
