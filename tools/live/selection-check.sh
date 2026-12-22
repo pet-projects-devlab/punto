@@ -44,13 +44,19 @@ select_word() { to_line "$1"; keys $RIGHT $RIGHT $RIGHT; with $SHIFT $(repeat $R
 select_two_lines() { to_line "$1"; with $SHIFT $DOWN $END; }
 focused() { guard "$PID" || die "the window lost the focus"; }
 
+# Waits for the process that `pgrep <arguments>` finds and stores its id in PID.
+wait_pid() {
+    local i
+    for ((i = 0; i < 40; i++)); do PID=$(pgrep "$@") && return; sleep 0.25; done
+}
+
 start_app() {
     case $APP in
         kate)
             pgrep -x kate >/dev/null && die "Kate is already running"
             printf '%s\n' "$TEXT" > "$WORK/text.txt"
             setsid kate -n "$WORK/text.txt" >/dev/null 2>&1 </dev/null &
-            sleep 5; PID=$(pgrep -n -x kate) ;;
+            wait_pid -n -x kate ;;
         firefox)
             pgrep -x firefox >/dev/null && die "Firefox is already running"
             mkdir "$WORK/profile"
@@ -59,7 +65,7 @@ start_app() {
               echo '<script>const f=()=>{document.title="["+t.value.replaceAll("\n","|")+"]"};t.oninput=f;f();t.setSelectionRange(0,0)</script>'
             } > "$WORK/page.html"
             setsid firefox --new-instance --profile "$WORK/profile" "file://$WORK/page.html" >/dev/null 2>&1 </dev/null &
-            sleep 9; PID=$(pgrep -x -f ".*firefox.*--profile $WORK/profile .*" | head -1) ;;
+            wait_pid -o -x -f ".*firefox.*--profile $WORK/profile .*" ;;
         writer)
             pgrep -x soffice.bin >/dev/null && die "LibreOffice is already running"
             printf '%s\n' "$TEXT" > "$WORK/text.txt"
@@ -68,13 +74,17 @@ start_app() {
             [ -s "$WORK/text.fodt" ] || die "LibreOffice did not create the test document"
             setsid soffice "-env:UserInstallation=file://$WORK/profile" --nologo --norestore --nofirststartwizard \
                 --writer "$WORK/text.fodt" >/dev/null 2>&1 </dev/null &
-            sleep 11; PID=$(pgrep -n -x soffice.bin) ;;
+            wait_pid -n -x soffice.bin ;;
         konsole)
             setsid konsole --separate --hide-menubar --hide-tabbar -e sh -c "cat > $WORK/text.txt" >/dev/null 2>&1 </dev/null &
-            sleep 3; PID=$(pgrep -n -x konsole) ;;
+            wait_pid -n -f "^[^ ]*konsole .*$WORK/text.txt" ;;
     esac
     [ -n "$PID" ] || die "$APP did not start"
-    activate "$PID" >/dev/null
+    local i
+    for ((i = 0; i < 30; i++)); do
+        [[ "$(activate "$PID")" == "PUNTO_ACTIVE $PID "* ]] && break
+    done
+    sleep 2   # the window is there; its content may still be loading
     focused
 }
 

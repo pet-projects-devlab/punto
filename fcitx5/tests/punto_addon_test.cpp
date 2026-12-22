@@ -1057,8 +1057,10 @@ TEST_CASE("Undo without modifiers starts at once") {
          [&](fcitx::Instance&, Field& field) { events = field.events; }});
     CHECK(atOnce == std::vector<std::string>(6, "forward BackSpace"));
     CHECK(events == backspaces_then(6, "ghbdtn"));
+}
 
-    // The application has not reported its text since the replacement: the old selection is gone.
+TEST_CASE("Undo before the application reports again") {
+    std::vector<std::string> events;
     run({[&](fcitx::Instance&, Field& field) {
              field.reportSelected("ghbdtn");
              field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);

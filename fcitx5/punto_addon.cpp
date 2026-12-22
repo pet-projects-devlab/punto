@@ -72,7 +72,7 @@ std::size_t piece_length(std::string_view text) {
 // Whether a modifier that would change the meaning of a forwarded BackSpace is held.
 bool modifier_held(fcitx::KeyStates states) {
     return states.testAny(fcitx::KeyStates{fcitx::KeyState::Ctrl, fcitx::KeyState::Alt, fcitx::KeyState::Shift,
-                                           fcitx::KeyState::Super, fcitx::KeyState::Super2});
+                                           fcitx::KeyState::Super});
 }
 
 KeyInput key_input(const fcitx::Key& key) {
@@ -238,7 +238,7 @@ void PuntoAddon::onCommit(const std::string& text) {
 
 void PuntoAddon::onFocusIn() {
     onFocusChange();
-    reportedSinceFocus_ = false;
+    newReport_ = false;
 }
 
 void PuntoAddon::onFocusOut(fcitx::InputContext* ic) {
@@ -246,7 +246,7 @@ void PuntoAddon::onFocusOut(fcitx::InputContext* ic) {
         flushPendingCommit();
     }
     onFocusChange();
-    previousReport_ = heldReport(ic);
+    outdatedReport_ = heldReport(ic);
 }
 
 void PuntoAddon::onFocusChange() {
@@ -272,7 +272,7 @@ void PuntoAddon::onReport(fcitx::InputContext* ic) {
     if (!report || !ic->hasFocus()) {
         return;
     }
-    reportedSinceFocus_ = true;
+    newReport_ = true;
     selection_.report(!report->text.empty(), report->cursor != report->anchor);
 }
 
@@ -303,7 +303,7 @@ FieldState PuntoAddon::fieldState(fcitx::InputContext* ic) {
     auto report = heldReport(ic);
     // Until this field reports, Fcitx5 may still hold the text of the previous one. A different text is
     // a report that arrived before the focus.
-    if (report && (reportedSinceFocus_ || report != previousReport_)) {
+    if (report && (newReport_ || report != outdatedReport_)) {
         selection_.report(!report->text.empty(), report->cursor != report->anchor);
         field.text = std::move(report->text);
         field.cursor = report->cursor;
@@ -339,6 +339,9 @@ void PuntoAddon::runSelectionAction(fcitx::InputContext* ic, SelectionAction act
         return;
     }
     commitText(ic, command->insert);
+    // The selection is gone, although Fcitx5 holds the old report until the application sends a new one.
+    outdatedReport_ = heldReport(ic);
+    newReport_ = false;
     if (command->switch_to) {
         switchLayout(ic, *command->switch_to);
     }

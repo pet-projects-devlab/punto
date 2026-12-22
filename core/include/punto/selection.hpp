@@ -16,6 +16,7 @@ enum class SelectionAction { Convert, InvertCase, Transliterate };
 // reports with its cursor and anchor in code points (empty when nothing is reported) and the primary
 // selection (empty when there is none).
 struct FieldState {
+    std::string program;  // name of the program the field belongs to
     bool password = false;
     std::string text;
     std::size_t cursor = 0;

@@ -293,3 +293,20 @@ TEST_CASE("Long replacement is not undone") {
     REQUIRE(undo);
     CHECK(undo->erase == 1000);
 }
+
+TEST_CASE("LibreOffice is left alone") {
+    for (const char* program : {"libreoffice-writer", "libreoffice-startcenter", "soffice"}) {
+        CAPTURE(program);
+        Selection selection;
+        auto field = with_primary("ghbdtn");
+        field.program = program;
+        for (const auto action :
+             {SelectionAction::Convert, SelectionAction::InvertCase, SelectionAction::Transliterate}) {
+            CHECK_FALSE(selection.request(action, field, Layout::Us));
+        }
+    }
+    Selection selection;
+    auto field = with_primary("ghbdtn");
+    field.program = "org.kde.kate";
+    CHECK(converted(selection, field) == "привет");
+}

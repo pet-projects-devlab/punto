@@ -126,10 +126,10 @@ private:
     };
     // The text Fcitx5 holds for `ic`; it may be left from the previous field.
     static std::optional<Report> heldReport(fcitx::InputContext* ic);
-    // The text of the field that lost the focus last, and whether a report arrived since the current
-    // field got the focus.
-    std::optional<Report> previousReport_;
-    bool reportedSinceFocus_ = false;
+    // An outdated text that Fcitx5 may still hold: of the field that lost the focus last, or from before
+    // the last replacement; and whether a report arrived since then.
+    std::optional<Report> outdatedReport_;
+    bool newReport_ = false;
     // Set while the addon switches the input method itself, so that switch does not reset the session.
     bool converting_ = false;
     // Texts the addon committed whose CommitString events have not arrived yet; frontends may deliver
