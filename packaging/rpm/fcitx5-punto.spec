@@ -1,6 +1,6 @@
 # Built by tools/package/build.sh, which passes the project version as punto_version and provides the
 # source tarball made from HEAD with `git archive`. One spec for Fedora and openSUSE.
-%{!?punto_version:%global punto_version 0.2.0}
+%{!?punto_version:%global punto_version 0.3.0}
 
 Name:           fcitx5-punto
 Version:        %{punto_version}
@@ -76,6 +76,11 @@ echo "punto: log out and in again, or start Punto from the application menu."
 %config(noreplace) %{_sysconfdir}/xdg/autostart/punto.desktop
 
 %changelog
+* Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.3.0-1
+- Add actions on the selected text: conversion, case change and transliteration.
+- Add number to words for the selected number or money amount.
+- Add program exceptions: Punto leaves the excluded programs alone.
+
 * Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.2.0-1
 - Add the package punto with the tray program.
 

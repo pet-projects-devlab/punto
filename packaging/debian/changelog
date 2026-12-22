@@ -1,3 +1,12 @@
+fcitx5-punto (0.3.0-1) noble; urgency=medium
+
+  * Add actions on the selected text: conversion, case change and
+    transliteration.
+  * Add number to words for the selected number or money amount.
+  * Add program exceptions: Punto leaves the excluded programs alone.
+
+ -- Pet Projects <pet.projects@devlab.by>  Tue, 22 Dec 2026 13:00:00 +0000
+
 fcitx5-punto (0.2.0-1) noble; urgency=medium
 
   * Add the package punto with the tray program.
