@@ -25,6 +25,7 @@
 #include <fcitx-utils/standardpath.h>
 #endif
 
+#include <clocale>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -1404,3 +1405,24 @@ TEST_CASE("Number hotkey again restores the number") {
     CHECK(events == backspaces_then(35, "247-23"));
     CHECK(im == "keyboard-ru");
 }
+
+#ifdef PUNTO_TEST_LOCALE_DIR
+TEST_CASE("Decimal separator comes from the locale") {
+    REQUIRE(setenv("LOCPATH", PUNTO_TEST_LOCALE_DIR, 1) == 0);
+    REQUIRE(std::setlocale(LC_NUMERIC, "ru_RU.UTF-8") != nullptr);
+    std::vector<std::string> comma;
+    std::vector<std::string> dot;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.switchTo("keyboard-ru");
+             field.reportSelected("247,23");
+             field.pressNumberHotkey();
+             comma = field.events;
+             field.events.clear();
+             field.reportSelected("247.23");
+             field.pressNumberHotkey();
+         },
+         [&](fcitx::Instance&, Field& field) { dot = field.events; }});
+    CHECK(comma == std::vector<std::string>{"commit Двести сорок семь рублей 23 копейки"});
+    CHECK(dot.empty());
+}
+#endif

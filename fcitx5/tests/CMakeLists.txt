@@ -27,6 +27,21 @@ target_compile_definitions(punto_fcitx5_tests PRIVATE
     PUNTO_ADDON_DIR="$<TARGET_FILE_DIR:punto>"
     PUNTO_TESTIM_DIR="$<TARGET_FILE_DIR:puntotestim>"
     PUNTO_TEST_DATA_DIR="${PUNTO_TEST_DATA_DIR}")
+# A Russian locale for the decimal separator test; without `localedef` or the locale sources the test is
+# left out.
+set(PUNTO_TEST_LOCALE_DIR ${CMAKE_CURRENT_BINARY_DIR}/locale)
+find_program(LOCALEDEF localedef)
+if(LOCALEDEF AND NOT EXISTS ${PUNTO_TEST_LOCALE_DIR}/ru_RU.UTF-8/LC_NUMERIC)
+    file(MAKE_DIRECTORY ${PUNTO_TEST_LOCALE_DIR})
+    execute_process(COMMAND ${LOCALEDEF} -i ru_RU -f UTF-8 ${PUNTO_TEST_LOCALE_DIR}/ru_RU.UTF-8
+        OUTPUT_QUIET ERROR_QUIET)
+endif()
+if(EXISTS ${PUNTO_TEST_LOCALE_DIR}/ru_RU.UTF-8/LC_NUMERIC)
+    target_compile_definitions(punto_fcitx5_tests PRIVATE PUNTO_TEST_LOCALE_DIR="${PUNTO_TEST_LOCALE_DIR}")
+else()
+    message(STATUS "Punto: no Russian test locale, the decimal separator test is not built")
+endif()
+
 add_dependencies(punto_fcitx5_tests punto puntotestim puntotestclipboard)
 
 catch_discover_tests(punto_fcitx5_tests)
