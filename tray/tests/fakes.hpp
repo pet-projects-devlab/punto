@@ -7,10 +7,14 @@
 #include <QDBusMetaType>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
 #include <QList>
 #include <QString>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -53,6 +57,37 @@ private:
     static inline int counter_ = 0;
     QString name_;
     QDBusConnection bus_ = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name_);
+};
+
+// The application menu of the test: only the entries added here exist while it lives.
+class AppMenu {
+public:
+    AppMenu() : old_(qgetenv("XDG_DATA_DIRS")), hadOld_(qEnvironmentVariableIsSet("XDG_DATA_DIRS")) {
+        QDir(dir_.path()).mkdir(QStringLiteral("applications"));
+        qputenv("XDG_DATA_DIRS", dir_.path().toUtf8());
+    }
+    ~AppMenu() {
+        if (hadOld_) {
+            qputenv("XDG_DATA_DIRS", old_);
+        } else {
+            qunsetenv("XDG_DATA_DIRS");
+        }
+    }
+    AppMenu(const AppMenu&) = delete;
+    AppMenu& operator=(const AppMenu&) = delete;
+
+    // Writes the entry `<path>.desktop` below the applications directory.
+    bool add(const QString& path, const QByteArray& text) const {
+        const auto file = dir_.path() + QStringLiteral("/applications/") + path + QStringLiteral(".desktop");
+        QFile entry(file);
+        return QDir().mkpath(QFileInfo(file).path()) && entry.open(QIODevice::WriteOnly) &&
+               entry.write(text) == text.size();
+    }
+
+private:
+    QTemporaryDir dir_;
+    QByteArray old_;
+    bool hadOld_;
 };
 
 // The option descriptions in the answer of GetConfig: `a(sa(sssva{sv}))`.

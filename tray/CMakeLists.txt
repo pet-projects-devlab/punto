@@ -3,6 +3,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets DBus)
 add_library(punto_tray_lib STATIC
     src/addon_link.cpp
     src/icon.cpp
+    src/program_title.cpp
     src/texts.cpp
     src/tray_area.cpp
     src/tray_ui.cpp

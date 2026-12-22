@@ -5,6 +5,7 @@ add_executable(punto_tray_tests
     fakes.hpp
     fakes_test.cpp
     addon_link_test.cpp
+    program_title_test.cpp
     tray_ui_test.cpp
     tray_area_test.cpp
     program_test.cpp
