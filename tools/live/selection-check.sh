@@ -200,6 +200,9 @@ check_konsole() {
     check "Konsole prompt is not changed" "ghbdtn keyboard-us" "$(cat "$WORK/text.txt") $layout"
 }
 
+# Sourced by another live check: only the helpers are wanted.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
 case $APP in
     kate | firefox) ensure_ydotoold || exit 2; start_app; check_document ;;
     writer) ensure_ydotoold || exit 2; start_app; check_writer ;;
