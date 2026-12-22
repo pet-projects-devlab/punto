@@ -341,7 +341,7 @@ addon_checks() {
     if [[ -z $present ]] && ! is_installed "$TRAY_PKGNAME"; then
         pass "Addon package has no tray files"
     else
-        fail "Addon package has no tray files (found: ${present:-the package $TRAY_PKGNAME})"
+        fail "Addon package has no tray files (found: ${present//$'\n'/ }; package $TRAY_PKGNAME installed: $(is_installed "$TRAY_PKGNAME" && echo yes || echo no))"
     fi
 
     check_version "$PKGNAME" "Package version follows the project version"

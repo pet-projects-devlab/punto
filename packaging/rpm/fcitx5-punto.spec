@@ -20,7 +20,12 @@ BuildRequires:  cmake(Fcitx5ModuleTestFrontend)
 BuildRequires:  fcitx5
 BuildRequires:  cmake(Qt6Widgets) >= 6.4
 BuildRequires:  cmake(Qt6DBus) >= 6.4
-BuildRequires:  /usr/bin/dbus-run-session
+# dbus-run-session for the tray tests; zypper does not find it by its path.
+%if 0%{?suse_version}
+BuildRequires:  dbus-1-daemon
+%else
+BuildRequires:  dbus-daemon
+%endif
 BuildRequires:  cmake(Catch2) >= 3
 Requires:       fcitx5
 
