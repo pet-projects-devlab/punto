@@ -5,6 +5,7 @@ add_executable(punto_core_tests
     layout_conversion_test.cpp
     guess_source_test.cpp
     last_word_test.cpp
+    selection_test.cpp
     session_test.cpp
     text_transform_test.cpp
 )
