@@ -59,17 +59,27 @@ public:
                                                           std::optional<Layout> current);
 
 private:
-    // The selected text of `field`; empty when nothing is selected or the selection must be left alone.
-    std::string selected_text(const FieldState& field) const;
+    // The undo of the last replacement and the action that repeats it.
+    struct Undo {
+        SelectionAction action;
+        SelectionCommand command;
+    };
 
-    // The command that replaces the selected `original` by `result`, if that changes anything.
-    std::optional<SelectionCommand> replace(const std::string& original, std::string result,
-                                            std::optional<Layout> switch_to);
+    // The selected text of `field`: empty when nothing is selected, std::nullopt when the field must be
+    // left alone (a password field, a selection that may be reported only in part).
+    std::optional<std::string> selected_text(const FieldState& field) const;
+
+    // The command that replaces the selected `original` by `result`, if that changes anything; remembers
+    // its undo, which goes back to the layout `current` when the replacement switches the layout.
+    std::optional<SelectionCommand> replace(SelectionAction action, const std::string& original,
+                                            std::string result, std::optional<Layout> switch_to,
+                                            std::optional<Layout> current);
 
     // What the field has reported since it got the focus.
     bool reported_ = false;
     bool reported_text_ = false;
     bool reported_selection_ = false;
+    std::optional<Undo> undo_;
 };
 
 }  // namespace punto

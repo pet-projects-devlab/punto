@@ -21,4 +21,7 @@ Decoded decode(std::string_view text, std::size_t pos) noexcept;
 // Appends the UTF-8 encoding of `code_point` to `out`.
 void encode(char32_t code_point, std::string& out);
 
+// Number of code points in `text`, an invalid byte counting as one.
+std::size_t count_code_points(std::string_view text) noexcept;
+
 }  // namespace punto::detail

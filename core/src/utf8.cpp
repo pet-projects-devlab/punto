@@ -62,4 +62,12 @@ void encode(char32_t code_point, std::string& out) {
     }
 }
 
+std::size_t count_code_points(std::string_view text) noexcept {
+    std::size_t count = 0;
+    for (std::size_t pos = 0; pos < text.size(); pos += decode(text, pos).length) {
+        ++count;
+    }
+    return count;
+}
+
 }  // namespace punto::detail

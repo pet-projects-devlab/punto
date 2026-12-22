@@ -5,18 +5,6 @@
 #include <utility>
 
 namespace punto {
-namespace {
-
-// Number of code points in `text`, an invalid byte counting as one.
-std::size_t count_code_points(std::string_view text) noexcept {
-    std::size_t count = 0;
-    for (std::size_t pos = 0; pos < text.size(); pos += detail::decode(text, pos).length) {
-        ++count;
-    }
-    return count;
-}
-
-}  // namespace
 
 void LastWord::type(std::string_view utf8) {
     // Space and control characters are ASCII and never occur inside a multi-byte UTF-8 sequence, so a
@@ -65,7 +53,7 @@ std::optional<Replacement> LastWord::convert(Layout current) {
     }
     // Build the result first so the tracked word changes only when nothing can throw any more.
     std::string converted = punto::convert(word_, current);
-    Replacement result{count_code_points(word_) + trailing_, converted + std::string(trailing_, ' ')};
+    Replacement result{detail::count_code_points(word_) + trailing_, converted + std::string(trailing_, ' ')};
     word_ = std::move(converted);
     return result;
 }
