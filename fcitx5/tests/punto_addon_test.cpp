@@ -9,6 +9,7 @@
 #include <fcitx-utils/eventdispatcher.h>
 #include <fcitx-utils/key.h>
 #include <fcitx-utils/testing.h>
+#include <fcitx-utils/utf8.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
 #include <fcitx/inputcontext.h>
@@ -131,16 +132,16 @@ public:
         return consumed;
     }
 
-    // The field reports the ASCII text `text` with everything between `anchor` and `cursor` selected.
+    // The field reports `text` with every character between `anchor` and `cursor` selected.
     void report(const std::string& text, unsigned int anchor, unsigned int cursor) {
         ic_->setCapabilityFlags(ic_->capabilityFlags() | fcitx::CapabilityFlag::SurroundingText);
         ic_->surroundingText().setText(text, cursor, anchor);
         ic_->updateSurroundingText();
     }
 
-    // The field reports the ASCII text `selected`, all of it selected.
+    // The field reports the text `selected`, all of it selected.
     void reportSelected(const std::string& selected) {
-        report(selected, 0, static_cast<unsigned int>(selected.size()));
+        report(selected, 0, static_cast<unsigned int>(fcitx::utf8::length(selected)));
     }
 
     // The field reports text with nothing selected.
@@ -299,11 +300,21 @@ std::vector<std::string> backspaces_then(std::size_t count, const std::string& c
     return events;
 }
 
+// Changes one option of the addon.
+void set_option(fcitx::Instance& instance, const std::string& path, const std::string& value) {
+    fcitx::RawConfig config;
+    config.setValueByPath(path, value);
+    instance.addonManager().addon("punto")->setConfig(config);
+}
+
 // Changes only the option `Enabled`, as the tray does.
 void set_enabled(fcitx::Instance& instance, bool on) {
-    fcitx::RawConfig config;
-    config.setValueByPath("Enabled", on ? "True" : "False");
-    instance.addonManager().addon("punto")->setConfig(config);
+    set_option(instance, "Enabled", on ? "True" : "False");
+}
+
+// `key` as the keyboard repeats it while it is held down.
+fcitx::Key repeated(const fcitx::Key& key) {
+    return fcitx::Key(key.sym(), key.states() | fcitx::KeyState::Repeat, key.code());
 }
 
 // The option `Enabled` as Fcitx5 reports it; empty when the addon has no such option.
@@ -670,4 +681,215 @@ TEST_CASE("Fcitx5 starts with Punto off") {
     CHECK(option == "False");
     CHECK_FALSE(consumed);
     CHECK(events == std::vector<std::string>{"key Pause"});
+}
+
+TEST_CASE("Shift Pause converts the selection") {
+    std::string startIm;
+    bool consumed = false;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+        startIm = field.im();
+        field.reportSelected("ghbdtn");
+        consumed = field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+        im = field.im();
+    }});
+    CHECK(startIm == "keyboard-us");
+    CHECK(consumed);
+    CHECK(events == std::vector<std::string>{"commit привет"});
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Alt Pause inverts the case of the selection") {
+    bool consumed = false;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportSelected("pRIVET");
+        consumed = field.pressWith(FcitxKey_Alt_L, FcitxKey_Pause);
+        events = field.events;
+        im = field.im();
+    }});
+    CHECK(consumed);
+    CHECK(events == std::vector<std::string>{"commit Privet"});
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Ctrl Pause transliterates the selection") {
+    for (const auto sym : {FcitxKey_Pause, FcitxKey_Break}) {
+        bool consumed = false;
+        std::vector<std::string> events;
+        run({[&](fcitx::Instance&, Field& field) {
+            field.reportSelected("привет");
+            consumed = field.pressWith(FcitxKey_Control_L, sym);
+            events = field.events;
+        }});
+        CHECK(consumed);
+        CHECK(events == std::vector<std::string>{"commit privet"});
+    }
+}
+
+TEST_CASE("Selection hotkey with nothing selected does nothing") {
+    bool consumed = false;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportNothingSelected();
+             consumed = field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(consumed);
+    CHECK(events.empty());
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Changed selection hotkey works") {
+    bool f12Consumed = false;
+    std::vector<std::string> events;
+    bool pauseConsumed = true;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        set_option(instance, "ConvertSelectionKeys/0", "F12");
+        field.reportSelected("ghbdtn");
+        f12Consumed = field.press(key_with_code(FcitxKey_F12));
+        events = field.events;
+        pauseConsumed = field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+    }});
+    CHECK(f12Consumed);
+    CHECK(events == std::vector<std::string>{"commit привет"});
+    CHECK_FALSE(pauseConsumed);
+}
+
+TEST_CASE("Selection hotkeys reach the application when off") {
+    bool consumed = true;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_enabled(instance, false);
+             field.reportSelected("ghbdtn");
+             consumed = field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
+}
+
+TEST_CASE("Selection hotkey in a password field does nothing") {
+    bool consumed = false;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.ic().setCapabilityFlags(field.ic().capabilityFlags() | fcitx::CapabilityFlag::Password);
+             field.reportSelected("ghbdtn");
+             consumed = field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(consumed);
+    CHECK(events.empty());
+}
+
+TEST_CASE("Long selection is committed in pieces") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportSelected(std::string(2000, 'f'));
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+    }});
+    CHECK(events.size() > 1);
+    std::string whole;
+    for (const auto& event : events) {
+        REQUIRE(event.starts_with("commit "));
+        const auto piece = event.substr(std::string_view("commit ").size());
+        CHECK(piece.size() <= 1900);
+        CHECK(fcitx::utf8::validate(piece));
+        whole += piece;
+    }
+    std::string expected;
+    for (int i = 0; i < 2000; ++i) {
+        expected += "а";
+    }
+    CHECK(whole == expected);
+}
+
+TEST_CASE("Last word is forgotten after a selection action") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             field.type("ghbdtn");
+             field.reportSelected("ghbdtn");
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events.empty());
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Addon works without the clipboard module") {
+    bool loaded = true;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+            loaded = instance.addonManager().addon("clipboard") != nullptr;
+            field.reportSelected("ghbdtn");
+            field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+            events = field.events;
+        }},
+        std::nullopt, false);
+    CHECK_FALSE(loaded);
+    CHECK(events == std::vector<std::string>{"commit привет"});
+}
+
+TEST_CASE("Holding the hotkey acts once") {
+    std::vector<bool> consumed;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance&, Field& field) {
+             const auto shiftPause = with_modifier(FcitxKey_Shift_L, FcitxKey_Pause);
+             field.reportSelected("ghbdtn");
+             field.hold(FcitxKey_Shift_L);
+             consumed.push_back(field.pressOnly(shiftPause));
+             field.reportNothingSelected();
+             consumed.push_back(field.pressOnly(repeated(shiftPause)));
+             consumed.push_back(field.pressOnly(repeated(shiftPause)));
+             field.release(FcitxKey_Shift_L);
+             consumed.push_back(field.press(repeated(kPause)));
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(consumed == std::vector<bool>(4, true));
+    CHECK(events == std::vector<std::string>{"commit привет"});
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Selection left from the previous field is ignored") {
+    std::vector<std::string> stale;
+    std::vector<std::string> reported;
+    std::vector<std::string> early;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportSelected("ghbdtn");
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        stale = field.events;
+        field.reportSelected("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        reported = field.events;
+        // The new field's own text may arrive before its focus event: it differs from the old one.
+        field.events.clear();
+        field.ic().focusOut();
+        field.reportSelected("vbh");
+        field.ic().focusIn();
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        early = field.events;
+    }});
+    CHECK(stale.empty());
+    CHECK(reported == std::vector<std::string>{"commit привет"});
+    CHECK(early == std::vector<std::string>{"commit мир"});
 }
