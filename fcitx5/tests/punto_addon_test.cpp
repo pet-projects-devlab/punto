@@ -1073,14 +1073,15 @@ TEST_CASE("Undo before the application reports again") {
 
 // The core tests prove the rules; this one proves that the events of Fcitx5 reach them.
 TEST_CASE("Events that end the undo") {
-    const std::vector<std::pair<const char*, std::function<void(Field&)>>> cases{
-        {"key press", [](Field& field) { field.press(key_with_code(FcitxKey_a)); }},
-        {"committed text", [](Field& field) { field.ic().commitString("gh"); }},
-        {"field reset", [](Field& field) { field.ic().reset(); }},
-        {"manual layout switch", [](Field& field) { field.switchTo("keyboard-us"); }},
-        {"plain Pause", [](Field& field) { field.press(kPause); }},
+    const std::vector<std::pair<const char*, Step>> cases{
+        {"key press", [](fcitx::Instance&, Field& field) { field.press(key_with_code(FcitxKey_a)); }},
+        {"committed text", [](fcitx::Instance&, Field& field) { field.ic().commitString("gh"); }},
+        {"field reset", [](fcitx::Instance&, Field& field) { field.ic().reset(); }},
+        {"manual layout switch", [](fcitx::Instance&, Field& field) { field.switchTo("keyboard-us"); }},
+        {"plain Pause", [](fcitx::Instance&, Field& field) { field.press(kPause); }},
+        {"changed settings", [](fcitx::Instance& instance, Field&) { set_enabled(instance, true); }},
         {"focus change",
-         [](Field& field) {
+         [](fcitx::Instance&, Field& field) {
              field.ic().focusOut();
              field.ic().focusIn();
              field.reportNothingSelected();
@@ -1088,9 +1089,9 @@ TEST_CASE("Events that end the undo") {
     };
     for (const auto& [name, act] : cases) {
         std::vector<std::string> events;
-        run({[&](fcitx::Instance&, Field& field) {
+        run({[&](fcitx::Instance& instance, Field& field) {
                  convert_selection(field, "ghbdtn");
-                 act(field);
+                 act(instance, field);
                  field.events.clear();
                  field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
              },
