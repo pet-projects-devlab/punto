@@ -405,7 +405,8 @@ tray_session() {
     else
         QT_QPA_PLATFORM=offscreen /usr/bin/punto > /tmp/session-tray.log 2>&1 &
         tray_pid=$!
-        if ! wait_for 100 grep -qx "Enabled=True" "$conf"; then
+        # Newer Fcitx5 versions save an option that has its default value as a comment.
+        if ! wait_for 100 grep -qxE "(# )?Enabled=True" "$conf"; then
             problem="Punto was not turned on"
         fi
         # The program must outlive the call that turned Punto on.
