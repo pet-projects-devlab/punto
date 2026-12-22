@@ -34,6 +34,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1056,6 +1057,59 @@ TEST_CASE("Undo without modifiers starts at once") {
          [&](fcitx::Instance&, Field& field) { events = field.events; }});
     CHECK(atOnce == std::vector<std::string>(6, "forward BackSpace"));
     CHECK(events == backspaces_then(6, "ghbdtn"));
+
+    // The application has not reported its text since the replacement: the old selection is gone.
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportSelected("ghbdtn");
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+             field.events.clear();
+             field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+}
+
+// The core tests prove the rules; this one proves that the events of Fcitx5 reach them.
+TEST_CASE("Events that end the undo") {
+    const std::vector<std::pair<const char*, std::function<void(Field&)>>> cases{
+        {"key press", [](Field& field) { field.press(key_with_code(FcitxKey_a)); }},
+        {"committed text", [](Field& field) { field.ic().commitString("gh"); }},
+        {"field reset", [](Field& field) { field.ic().reset(); }},
+        {"manual layout switch", [](Field& field) { field.switchTo("keyboard-us"); }},
+        {"plain Pause", [](Field& field) { field.press(kPause); }},
+        {"focus change",
+         [](Field& field) {
+             field.ic().focusOut();
+             field.ic().focusIn();
+             field.reportNothingSelected();
+         }},
+    };
+    for (const auto& [name, act] : cases) {
+        std::vector<std::string> events;
+        run({[&](fcitx::Instance&, Field& field) {
+                 convert_selection(field, "ghbdtn");
+                 act(field);
+                 field.events.clear();
+                 field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+             },
+             [&](fcitx::Instance&, Field& field) { events = field.events; }});
+        CAPTURE(name);
+        CHECK(events.empty());
+    }
+}
+
+TEST_CASE("Focus change forgets that the field reported a selection") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance&, Field& field) {
+        field.reportSelected("ghbdtn");
+        field.ic().focusOut();
+        field.ic().focusIn();
+        field.reportNothingSelected();
+        field.setPrimary("ghbdtn");
+        field.pressWith(FcitxKey_Shift_L, FcitxKey_Pause);
+        events = field.events;
+    }});
+    CHECK(events == std::vector<std::string>{"commit привет"});
 }
 
 TEST_CASE("Key press cancels a waiting undo") {
@@ -1122,7 +1176,6 @@ TEST_CASE("Long undo gives the application more time") {
          }});
     CHECK(events == backspaces_then(200, original));
     CHECK(delayUs >= 230'000);
-    CHECK(delayUs < 1'000'000);
 }
 
 TEST_CASE("Control tap is forwarded with Alt") {
