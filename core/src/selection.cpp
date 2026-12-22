@@ -1,11 +1,14 @@
 #include <punto/selection.hpp>
 
+#include <punto/text_transform.hpp>
+
 #include "keys.hpp"
 #include "utf8.hpp"
 
 #include <algorithm>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 
 namespace punto {
 
@@ -22,6 +25,14 @@ std::size_t byte_position(std::string_view text, std::size_t index) noexcept {
         pos += detail::decode(text, pos).length;
     }
     return pos;
+}
+
+// Carriage return with line feed becomes one line feed: one line break is one BackSpace on undo.
+std::string with_line_feeds(std::string text) {
+    for (auto pos = text.find("\r\n"); pos != std::string::npos; pos = text.find("\r\n", pos)) {
+        text.erase(pos, 1);
+    }
+    return text;
 }
 
 bool is_copy_letter(std::uint32_t keysym) noexcept {
@@ -70,16 +81,30 @@ std::string Selection::selected_text(const FieldState& field) const {
 }
 
 std::optional<SelectionCommand> Selection::request(SelectionAction action, const FieldState& field,
-                                                   std::optional<Layout> /*current*/) {
-    const auto selected = selected_text(field);
-    if (action != SelectionAction::Convert) {
+                                                   std::optional<Layout> current) {
+    const auto selected = with_line_feeds(selected_text(field));
+    switch (action) {
+        case SelectionAction::Convert: {
+            if (!current) {
+                return std::nullopt;
+            }
+            const auto source = guess_source(selected).value_or(*current);
+            return replace(selected, convert(selected, source), other(source));
+        }
+        case SelectionAction::InvertCase:
+            return replace(selected, invert_case(selected), std::nullopt);
+        case SelectionAction::Transliterate:
+            return replace(selected, transliterate(selected), std::nullopt);
+    }
+    return std::nullopt;
+}
+
+std::optional<SelectionCommand> Selection::replace(const std::string& original, std::string result,
+                                                   std::optional<Layout> switch_to) {
+    if (result.empty() || result == original) {
         return std::nullopt;
     }
-    const auto source = guess_source(selected);
-    if (!source) {
-        return std::nullopt;
-    }
-    return SelectionCommand{0, convert(selected, *source), other(*source)};
+    return SelectionCommand{0, std::move(result), switch_to};
 }
 
 }  // namespace punto

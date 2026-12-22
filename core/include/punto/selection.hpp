@@ -55,6 +55,10 @@ private:
     // The selected text of `field`; empty when nothing is selected or the selection must be left alone.
     std::string selected_text(const FieldState& field) const;
 
+    // The command that replaces the selected `original` by `result`, if that changes anything.
+    std::optional<SelectionCommand> replace(const std::string& original, std::string result,
+                                            std::optional<Layout> switch_to);
+
     // What the field has reported since it got the focus.
     bool reported_ = false;
     bool reported_text_ = false;
