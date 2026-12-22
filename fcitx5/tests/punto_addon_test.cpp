@@ -134,25 +134,24 @@ using Step = std::function<void(fcitx::Instance&, Field&)>;
 // happened when the next step starts.
 constexpr std::uint64_t kStepGapUs = 100'000;
 
-// A temporary user configuration directory of Fcitx5 holding only `conf/punto.conf`.
-class ConfigHome {
+// A temporary configuration directory of Fcitx5 holding only `conf/punto.conf`. It must exist before
+// setupTestingEnvironment(): newer Fcitx5 reads the search paths there once, without the user's directory.
+class SavedConfig {
 public:
-    explicit ConfigHome(const std::string& puntoConf) {
+    explicit SavedConfig(const std::string& puntoConf) {
         auto path = (std::filesystem::temp_directory_path() / "punto-test-XXXXXX").string();
         REQUIRE(mkdtemp(path.data()) != nullptr);
         dir_ = path;
         std::filesystem::create_directory(dir_ / "conf");
         std::ofstream(dir_ / "conf" / "punto.conf") << puntoConf;
-        setenv("FCITX_CONFIG_HOME", dir_.c_str(), 1);
-        setenv("FCITX_DATA_HOME", dir_.c_str(), 1);
-        unsetenv("SKIP_FCITX_USER_PATH");  // set by setupTestingEnvironment(): it hides the user's files
+        setenv("FCITX_CONFIG_DIRS", dir_.c_str(), 1);
     }
-    ~ConfigHome() {
+    ~SavedConfig() {
         std::error_code ignored;
         std::filesystem::remove_all(dir_, ignored);
     }
-    ConfigHome(const ConfigHome&) = delete;
-    ConfigHome& operator=(const ConfigHome&) = delete;
+    SavedConfig(const SavedConfig&) = delete;
+    SavedConfig& operator=(const SavedConfig&) = delete;
 
 private:
     std::filesystem::path dir_;
@@ -160,14 +159,14 @@ private:
 
 // Starts an Instance with the addon, sets the group to `keyboard-us`, `keyboard-ru`,
 // `punto-test-other`, creates a focused field and runs `steps` one after another inside the event
-// loop, kStepGapUs apart. `savedConfig` is the text of the user's
+// loop, kStepGapUs apart. `savedText` is the text of the saved
 // `conf/punto.conf` that Fcitx5 finds when it starts.
-void run(const std::vector<Step>& steps, const std::optional<std::string>& savedConfig = std::nullopt) {
-    fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
-    std::optional<ConfigHome> configHome;
-    if (savedConfig) {
-        configHome.emplace(*savedConfig);
+void run(const std::vector<Step>& steps, const std::optional<std::string>& savedText = std::nullopt) {
+    std::optional<SavedConfig> configDir;
+    if (savedText) {
+        configDir.emplace(*savedText);
     }
+    fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
     char arg0[] = "punto_fcitx5_tests";
     char arg1[] = "--disable=all";
     char arg2[] = "--enable=testfrontend,testui,puntotestim,punto";
