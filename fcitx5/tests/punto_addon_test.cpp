@@ -19,6 +19,9 @@
 #include <testfrontend_public.h>
 
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -131,11 +134,38 @@ using Step = std::function<void(fcitx::Instance&, Field&)>;
 // happened when the next step starts.
 constexpr std::uint64_t kStepGapUs = 100'000;
 
+// A temporary user configuration directory of Fcitx5 holding only `conf/punto.conf`.
+class ConfigHome {
+public:
+    explicit ConfigHome(const std::string& puntoConf) {
+        auto path = (std::filesystem::temp_directory_path() / "punto-test-XXXXXX").string();
+        REQUIRE(mkdtemp(path.data()) != nullptr);
+        dir_ = path;
+        std::filesystem::create_directory(dir_ / "conf");
+        std::ofstream(dir_ / "conf" / "punto.conf") << puntoConf;
+        setenv("FCITX_CONFIG_HOME", dir_.c_str(), 1);
+    }
+    ~ConfigHome() {
+        std::error_code ignored;
+        std::filesystem::remove_all(dir_, ignored);
+    }
+    ConfigHome(const ConfigHome&) = delete;
+    ConfigHome& operator=(const ConfigHome&) = delete;
+
+private:
+    std::filesystem::path dir_;
+};
+
 // Starts an Instance with the addon, sets the group to `keyboard-us`, `keyboard-ru`,
 // `punto-test-other`, creates a focused field and runs `steps` one after another inside the event
-// loop, kStepGapUs apart.
-void run(const std::vector<Step>& steps) {
+// loop, kStepGapUs apart. `savedConfig` is the text of the user's
+// `conf/punto.conf` that Fcitx5 finds when it starts.
+void run(const std::vector<Step>& steps, const std::optional<std::string>& savedConfig = std::nullopt) {
     fcitx::setupTestingEnvironment("/", {PUNTO_ADDON_DIR, PUNTO_TESTIM_DIR}, {PUNTO_TEST_DATA_DIR});
+    std::optional<ConfigHome> configHome;
+    if (savedConfig) {
+        configHome.emplace(*savedConfig);
+    }
     char arg0[] = "punto_fcitx5_tests";
     char arg1[] = "--disable=all";
     char arg2[] = "--enable=testfrontend,testui,puntotestim,punto";
@@ -179,6 +209,21 @@ std::vector<std::string> backspaces_then(std::size_t count, const std::string& c
     std::vector<std::string> events(count, "forward BackSpace");
     events.push_back("commit " + commit);
     return events;
+}
+
+// Changes only the option `Enabled`, as the tray does.
+void set_enabled(fcitx::Instance& instance, bool on) {
+    fcitx::RawConfig config;
+    config.setValueByPath("Enabled", on ? "True" : "False");
+    instance.addonManager().addon("punto")->setConfig(config);
+}
+
+// The option `Enabled` as Fcitx5 reports it; empty when the addon has no such option.
+std::string enabled_option(fcitx::Instance& instance) {
+    fcitx::RawConfig config;
+    instance.addonManager().addon("punto")->getConfig()->save(config);
+    const auto* value = config.valueByPath("Enabled");
+    return value != nullptr ? *value : "";
 }
 
 }  // namespace
@@ -420,4 +465,121 @@ TEST_CASE("Word typed in the Russian layout converts") {
                                             "commit т"});
     CHECK(events == backspaces_then(6, "ghbdtn"));
     CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Punto is on by default") {
+    std::string option;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             option = enabled_option(instance);
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(option == "True");
+    CHECK(events == backspaces_then(6, "привет"));
+}
+
+TEST_CASE("Hotkey reaches the application when off") {
+    bool consumed = true;
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_enabled(instance, false);
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
+    CHECK(im == "keyboard-us");
+}
+
+TEST_CASE("Text typed while off is not converted") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             set_enabled(instance, false);
+             field.type("ghbdtnx");  // the last key is a commit of the test input method
+             set_enabled(instance, true);
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events.empty());
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Word typed before turning off is forgotten") {
+    std::vector<std::string> events;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             field.type("ghbdtn");
+             set_enabled(instance, false);
+             set_enabled(instance, true);
+             field.events.clear();
+             field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(events.empty());
+    CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Turning off finishes a started conversion") {
+    std::vector<std::string> atTurningOff;
+    std::vector<std::string> afterDelay;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(kPause);
+             set_enabled(instance, false);
+             atTurningOff = field.events;
+         },
+         [&](fcitx::Instance&, Field& field) { afterDelay = field.events; }});
+    CHECK(atTurningOff == backspaces_then(6, "привет"));
+    CHECK(afterDelay == atTurningOff);
+}
+
+TEST_CASE("Changing only Enabled keeps the hotkeys") {
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             fcitx::RawConfig config;
+             config.setValueByPath("ConvertKeys/0", "F12");
+             instance.addonManager().addon("punto")->setConfig(config);
+             set_enabled(instance, false);
+             set_enabled(instance, true);
+             field.type("ghbdtn");
+             field.events.clear();
+             field.press(key_with_code(FcitxKey_F12));
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }});
+    CHECK(events == backspaces_then(6, "привет"));
+}
+
+TEST_CASE("Fcitx5 starts with Punto off") {
+    std::string option;
+    bool consumed = true;
+    std::vector<std::string> events;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             option = enabled_option(instance);
+             field.type("ghbdtn");
+             field.events.clear();
+             consumed = field.press(kPause);
+         },
+         [&](fcitx::Instance&, Field& field) { events = field.events; }},
+        "Enabled=False\n");
+    CHECK(option == "False");
+    CHECK_FALSE(consumed);
+    CHECK(events == std::vector<std::string>{"key Pause"});
 }
