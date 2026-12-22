@@ -7,6 +7,7 @@ Version:        %{punto_version}
 Release:        1%{?dist}
 Summary:        Fcitx5 addon that converts text typed in the wrong keyboard layout
 License:        MIT
+Packager:       Pet Projects <pet.projects@devlab.by>
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cmake

@@ -90,7 +90,7 @@ configure_target() {
                 cp "$SRC"/packaging/arch/* /work/'"$PKGNAME"'-$V.tar.gz /build/
                 sed -i "s/^pkgver=.*/pkgver=$V/" /build/PKGBUILD
                 chown -R builder /build
-                su builder -c "cd /build && makepkg --syncdeps --noconfirm"
+                su builder -c "cd /build && PACKAGER=\"Pet Projects <pet.projects@devlab.by>\" makepkg --syncdeps --noconfirm"
                 collect /build'
             prepare='pacman -Syu --noconfirm'
             install_files='pacman -U --noconfirm "$@"'
