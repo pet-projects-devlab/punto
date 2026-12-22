@@ -31,13 +31,13 @@ and install them in one command from the folder that holds them:
 
 ```bash
 # Ubuntu / Debian
-sudo apt install ./fcitx5-punto_0.3.0-1_amd64.deb ./punto_0.3.0-1_amd64.deb
+sudo apt install ./fcitx5-punto_0.3.1-1_amd64.deb ./punto_0.3.1-1_amd64.deb
 # Fedora
-sudo dnf install ./fcitx5-punto-0.3.0-1.fc45.x86_64.rpm ./punto-0.3.0-1.fc45.x86_64.rpm
+sudo dnf install ./fcitx5-punto-0.3.1-1.fc45.x86_64.rpm ./punto-0.3.1-1.fc45.x86_64.rpm
 # openSUSE
-sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.3.0-1.x86_64.rpm ./punto-0.3.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.3.1-1.x86_64.rpm ./punto-0.3.1-1.x86_64.rpm
 # Arch / Manjaro
-sudo pacman -U ./fcitx5-punto-0.3.0-1-x86_64.pkg.tar.zst ./punto-0.3.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./fcitx5-punto-0.3.1-1-x86_64.pkg.tar.zst ./punto-0.3.1-1-x86_64.pkg.tar.zst
 ```
 
 Then restart Fcitx5 (`fcitx5 -r`) or log out and in. Fcitx5 must have both the US and Russian keyboard layouts
