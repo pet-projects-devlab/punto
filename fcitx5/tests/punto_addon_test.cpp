@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,12 +73,15 @@ fcitx::Key with_modifier(fcitx::KeySym modifier, fcitx::KeySym sym) {
     return fcitx::Key(sym, fcitx::Key::keySymToStates(modifier), key.code());
 }
 
+// The program name of the field every scenario starts with.
+constexpr const char* kProgram = "punto-test-app";
+
 // One focused input field of the test frontend inside a running Instance.
 class Field {
 public:
-    Field(fcitx::Instance& instance, fcitx::AddonInstance& frontend)
-        : instance_(instance), frontend_(frontend) {
-        uuid_ = frontend_.call<fcitx::ITestFrontend::createInputContext>("punto-test-app");
+    explicit Field(fcitx::Instance& instance, const std::string& program = kProgram)
+        : instance_(instance), frontend_(*instance.addonManager().addon("testfrontend")) {
+        uuid_ = frontend_.call<fcitx::ITestFrontend::createInputContext>(program);
         ic_ = instance_.inputContextManager().findByUUID(uuid_);
         ic_->focusIn();
         forwardWatcher_ = instance_.watchEvent(
@@ -289,7 +293,7 @@ void run(const std::vector<Step>& steps, const std::optional<std::string>& saved
         }
         group.setDefaultInputMethod("");
         instance.inputMethodManager().setGroup(std::move(group));
-        field = std::make_unique<Field>(instance, *instance.addonManager().addon("testfrontend"));
+        field = std::make_unique<Field>(instance);
         timer = instance.eventLoop().addTimeEvent(
             CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC), 1000,  // 1 ms; 0 means the sd-event default of 250 ms
             [&](fcitx::EventSourceTime* source, std::uint64_t) {
@@ -343,12 +347,51 @@ fcitx::Key repeated(const fcitx::Key& key) {
     return fcitx::Key(key.sym(), key.states() | fcitx::KeyState::Repeat, key.code());
 }
 
-// The program name of the field every scenario starts with.
-constexpr const char* kProgram = "punto-test-app";
-
 // Makes `program` the only excluded program; an empty name empties the list.
 void set_excluded(fcitx::Instance& instance, const std::string& program) {
     set_option(instance, program.empty() ? "ExcludedPrograms" : "ExcludedPrograms/0", program);
+}
+
+// The last used program as the addon reports it, e.g. `kate True`; a missing report reads as empty values.
+std::string last_program(fcitx::Instance& instance) {
+    fcitx::RawConfig config;
+    if (const auto* report = instance.addonManager().addon("punto")->getSubConfig("program")) {
+        report->save(config);
+    }
+    const auto* name = config.valueByPath("Name");
+    const auto* excluded = config.valueByPath("Excluded");
+    return (name != nullptr ? *name : "") + " " + (excluded != nullptr ? *excluded : "");
+}
+
+// Asks the addon to change the list, as the tray does; an empty argument is left out of the request.
+void request_exclusion(fcitx::Instance& instance, const std::string& name, const std::string& excluded) {
+    fcitx::RawConfig config;
+    if (!name.empty()) {
+        config.setValueByPath("Name", name);
+    }
+    if (!excluded.empty()) {
+        config.setValueByPath("Excluded", excluded);
+    }
+    instance.addonManager().addon("punto")->setSubConfig("program", config);
+}
+
+// The option `ExcludedPrograms` as Fcitx5 reports it.
+std::vector<std::string> excluded_programs(fcitx::Instance& instance) {
+    fcitx::RawConfig config;
+    instance.addonManager().addon("punto")->getConfig()->save(config);
+    std::vector<std::string> programs;
+    if (const auto list = config.get("ExcludedPrograms")) {
+        for (const auto& index : list->subItems()) {
+            programs.push_back(list->get(index)->value());
+        }
+    }
+    return programs;
+}
+
+// The text of the saved `conf/punto.conf`.
+std::string saved_conf() {
+    std::ifstream file(std::filesystem::path(std::getenv("FCITX_CONFIG_HOME")) / "conf" / "punto.conf");
+    return {std::istreambuf_iterator<char>(file), {}};
 }
 
 // The default keys of every hotkey option except `ConvertKeys`, also of options added later.
@@ -1546,6 +1589,119 @@ TEST_CASE("Settings change forgets the word") {
          }});
     CHECK(events.empty());
     CHECK(im == "keyboard-ru");
+}
+
+TEST_CASE("Last used program is reported") {
+    std::vector<std::string> reported;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        field.type("g");
+        reported.push_back(last_program(instance));
+        set_excluded(instance, kProgram);
+        reported.push_back(last_program(instance));
+    }});
+    CHECK(reported == std::vector<std::string>{"punto-test-app False", "punto-test-app True"});
+}
+
+TEST_CASE("Last used program is reported while off") {
+    std::string reported;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        set_enabled(instance, false);
+        field.type("g");
+        reported = last_program(instance);
+    }});
+    CHECK(reported == "punto-test-app False");
+}
+
+TEST_CASE("Focus alone does not change the last used program") {
+    std::vector<std::string> reported;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        field.type("g");
+        field.ic().focusOut();
+        Field other(instance, "another-app");
+        reported.push_back(last_program(instance));
+        other.type("g");
+        reported.push_back(last_program(instance));
+    }});
+    CHECK(reported == std::vector<std::string>{"punto-test-app False", "another-app False"});
+}
+
+TEST_CASE("Key in a program without a name") {
+    std::vector<std::string> reported;
+    run({[&](fcitx::Instance& instance, Field& field) {
+        field.type("g");
+        reported.push_back(last_program(instance));
+        Field nameless(instance, "");
+        nameless.type("g");
+        reported.push_back(last_program(instance));
+    }});
+    CHECK(reported == std::vector<std::string>{"punto-test-app False", " False"});
+}
+
+TEST_CASE("Program is listed from outside") {
+    std::string saved;
+    std::vector<std::string> listed;
+    fcitx::RawConfig config;
+    bool consumed = true;
+    run({[&](fcitx::Instance& instance, Field& field) {
+            request_exclusion(instance, kProgram, "True");
+            request_exclusion(instance, kProgram, "True");
+            saved = saved_conf();
+            listed = excluded_programs(instance);
+            instance.addonManager().addon("punto")->getConfig()->save(config);
+            field.type("ghbdtn");
+            consumed = field.press(key_with_code(FcitxKey_F12));
+        }},
+        "[ConvertKeys]\n0=F12\n");
+    CHECK(listed == std::vector<std::string>{kProgram});
+    CHECK_FALSE(consumed);
+    const auto entry = saved.find("[ExcludedPrograms]\n0=punto-test-app\n");
+    CHECK(entry != std::string::npos);
+    CHECK(saved.find(kProgram) == saved.rfind(kProgram));  // saved once
+    CHECK(saved.find("[ConvertKeys]\n0=F12\n") != std::string::npos);
+    CHECK(saved.find("Name=") == std::string::npos);
+    CHECK(config.valueByPath("Name") == nullptr);
+}
+
+TEST_CASE("Program is removed from outside") {
+    std::vector<std::string> left;
+    run({[&](fcitx::Instance& instance, Field&) {
+        fcitx::RawConfig config;
+        config.setValueByPath("ExcludedPrograms/0", "Kate");
+        config.setValueByPath("ExcludedPrograms/1", "org.kde.kate");
+        config.setValueByPath("ExcludedPrograms/2", "firefox");
+        instance.addonManager().addon("punto")->setConfig(config);
+        request_exclusion(instance, "org.kde.kate", "False");
+        left = excluded_programs(instance);
+    }});
+    CHECK(left == std::vector<std::string>{"firefox"});
+}
+
+TEST_CASE("Last program is removed from the list") {
+    std::vector<std::string> left{"not read"};
+    std::string saved;
+    run({[&](fcitx::Instance& instance, Field&) {
+            request_exclusion(instance, "kate", "False");
+            instance.addonManager().addon("punto")->reloadConfig();
+            left = excluded_programs(instance);
+            saved = saved_conf();
+        }},
+        "[ExcludedPrograms]\n0=kate\n");
+    CHECK(left.empty());
+    CHECK(saved.find("kate") == std::string::npos);
+}
+
+TEST_CASE("Incomplete request changes nothing") {
+    std::vector<std::vector<std::string>> lists;
+    run({[&](fcitx::Instance& instance, Field&) {
+        set_excluded(instance, "kate");
+        request_exclusion(instance, "", "True");
+        lists.push_back(excluded_programs(instance));
+        request_exclusion(instance, " ", "True");
+        lists.push_back(excluded_programs(instance));
+        request_exclusion(instance, "kate", "");
+        lists.push_back(excluded_programs(instance));
+    }});
+    CHECK(lists == std::vector<std::vector<std::string>>(3, {"kate"}));
 }
 
 #ifdef PUNTO_TEST_LOCALE_DIR
