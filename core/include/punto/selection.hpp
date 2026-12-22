@@ -52,6 +52,9 @@ public:
                                                           std::optional<Layout> current);
 
 private:
+    // The selected text of `field`; empty when nothing is selected or the selection must be left alone.
+    std::string selected_text(const FieldState& field) const;
+
     // What the field has reported since it got the focus.
     bool reported_ = false;
     bool reported_text_ = false;
