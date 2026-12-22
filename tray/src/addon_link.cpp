@@ -1,11 +1,9 @@
 #include "addon_link.hpp"
 
 #include <QDBusArgument>
-#include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusVariant>
 #include <QFileInfo>
-#include <QVariantMap>
 
 #include <utility>
 
@@ -17,27 +15,36 @@ const auto kService = QStringLiteral("org.fcitx.Fcitx5");
 const auto kPath = QStringLiteral("/controller");
 const auto kInterface = QStringLiteral("org.fcitx.Fcitx.Controller1");
 const auto kConfigUri = QStringLiteral("fcitx://config/addon/punto");
+// The last used program.
+const auto kProgramUri = QStringLiteral("fcitx://config/addon/punto/program");
+const auto kName = QStringLiteral("Name");
+const auto kExcluded = QStringLiteral("Excluded");
 const auto kEnabled = QStringLiteral("Enabled");
 // Fcitx5 sends option values as strings and ignores a real D-Bus boolean.
 const auto kTrue = QStringLiteral("True");
 const auto kFalse = QStringLiteral("False");
 constexpr int kQuitTimeoutMs = 2000;
 
-// The state in an answer to GetConfig; an error or an addon without `Enabled` is Unavailable.
-AddonLink::State state_of(const QDBusMessage& answer) {
-    using State = AddonLink::State;
+// The options in an answer to GetConfig; none for an error.
+QVariantMap options_of(const QDBusMessage& answer) {
     if (answer.type() != QDBusMessage::ReplyMessage) {
-        return State::Unavailable;
+        return {};
     }
     const auto config = answer.arguments().value(0).value<QDBusVariant>().variant();
     if (config.metaType() != QMetaType::fromType<QDBusArgument>()) {
-        return State::Unavailable;
+        return {};
     }
     const auto argument = config.value<QDBusArgument>();
     if (argument.currentType() != QDBusArgument::MapType) {
-        return State::Unavailable;
+        return {};
     }
-    const auto enabled = qdbus_cast<QVariantMap>(argument).value(kEnabled).toString();
+    return qdbus_cast<QVariantMap>(argument);
+}
+
+// The state in an answer to GetConfig; an error or an addon without `Enabled` is Unavailable.
+AddonLink::State state_of(const QDBusMessage& answer) {
+    using State = AddonLink::State;
+    const auto enabled = options_of(answer).value(kEnabled).toString();
     if (enabled == kTrue) {
         return State::On;
     }
@@ -55,6 +62,7 @@ AddonLink::AddonLink(QDBusConnection bus, QString confDir)
                 if (newOwner.isEmpty()) {
                     ++lastRead_;  // an answer of the Fcitx5 that has gone may still arrive
                     onRead(State::Unavailable);
+                    emit programRead({}, false);
                 } else {
                     turnOnTried_ = false;
                     refresh();
@@ -75,14 +83,23 @@ void AddonLink::start() {
 }
 
 void AddonLink::refresh() {
-    const int read = ++lastRead_;
-    auto* answer = new QDBusPendingCallWatcher(call(QStringLiteral("GetConfig"), {kConfigUri}), this);
-    connect(answer, &QDBusPendingCallWatcher::finished, this, [this, read](QDBusPendingCallWatcher* finished) {
-        finished->deleteLater();
-        if (read == lastRead_) {
-            onRead(state_of(finished->reply()));
-        }
+    ++lastRead_;
+    read(kConfigUri, [this](const QDBusMessage& answer) { onRead(state_of(answer)); });
+    read(kProgramUri, [this](const QDBusMessage& answer) {
+        const auto options = options_of(answer);
+        emit programRead(options.value(kName).toString(), options.value(kExcluded).toString() == kTrue);
     });
+}
+
+void AddonLink::read(const QString& uri, std::function<void(const QDBusMessage&)> use) {
+    auto* answer = new QDBusPendingCallWatcher(call(QStringLiteral("GetConfig"), {uri}), this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this,
+            [this, number = lastRead_, use = std::move(use)](QDBusPendingCallWatcher* finished) {
+                finished->deleteLater();
+                if (number == lastRead_) {
+                    use(finished->reply());
+                }
+            });
 }
 
 void AddonLink::setEnabled(bool on) {
@@ -93,7 +110,18 @@ void AddonLink::setEnabled(bool on) {
     change(on);
 }
 
-void AddonLink::setExcluded(const QString&, bool) {}
+void AddonLink::setExcluded(const QString& program, bool excluded) {
+    if (quitting_) {
+        return;
+    }
+    ++lastRead_;  // as in change()
+    const auto request = setConfig(kProgramUri, {{kName, program}, {kExcluded, excluded ? kTrue : kFalse}});
+    auto* answer = new QDBusPendingCallWatcher(request, this);
+    connect(answer, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* finished) {
+        finished->deleteLater();
+        refresh();
+    });
+}
 
 void AddonLink::change(bool on) {
     ++lastRead_;  // a read sent before the change would show the old state
@@ -120,8 +148,11 @@ void AddonLink::turnOffAndFinish() {
 }
 
 QDBusPendingCall AddonLink::write(bool on, int timeoutMs) {
-    const QVariantMap config{{kEnabled, on ? kTrue : kFalse}};
-    return call(QStringLiteral("SetConfig"), {kConfigUri, QVariant::fromValue(QDBusVariant(config))}, timeoutMs);
+    return setConfig(kConfigUri, {{kEnabled, on ? kTrue : kFalse}}, timeoutMs);
+}
+
+QDBusPendingCall AddonLink::setConfig(const QString& uri, const QVariantMap& config, int timeoutMs) {
+    return call(QStringLiteral("SetConfig"), {uri, QVariant::fromValue(QDBusVariant(config))}, timeoutMs);
 }
 
 QDBusPendingCall AddonLink::call(const QString& method, const QVariantList& arguments, int timeoutMs) {

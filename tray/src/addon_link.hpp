@@ -1,12 +1,16 @@
 #pragma once
 
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDBusPendingCall>
 #include <QDBusServiceWatcher>
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
+
+#include <functional>
 
 namespace punto::tray {
 
@@ -47,6 +51,10 @@ private:
     void change(bool on);
     // Sends SetConfig with only the option `Enabled`; the other settings keep their values.
     QDBusPendingCall write(bool on, int timeoutMs = -1);
+    QDBusPendingCall setConfig(const QString& uri, const QVariantMap& config, int timeoutMs = -1);
+    // Sends GetConfig and gives the answer to `use`, unless a newer read, a change or the end of Fcitx5 made
+    // it outdated.
+    void read(const QString& uri, std::function<void(const QDBusMessage&)> use);
     void onRead(State state);
     // Watches the settings directory or, until it exists, its nearest parent. True when the watched
     // directory changed.
@@ -60,7 +68,7 @@ private:
     bool turnOnPending_ = false;
     bool turnOnTried_ = false;
     bool quitting_ = false;
-    // Number of the latest GetConfig; answers to older ones are dropped.
+    // Number of the latest refresh(); answers to older ones are dropped.
     int lastRead_ = 0;
 };
 

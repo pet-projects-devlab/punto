@@ -5,6 +5,7 @@
 
 #include <QMenu>
 #include <QObject>
+#include <QString>
 #include <QSystemTrayIcon>
 
 #include <optional>
@@ -30,12 +31,17 @@ public:
 
 private:
     void show(AddonLink::State state);
+    // Offers the last used program; an empty name when it is not known.
+    void showProgram(const QString& name, bool excluded);
     void updateIcon();
     void toggle();
 
     AddonLink& link_;
+    const Language language_;
     const Texts& texts_;
     AddonLink::State state_ = AddonLink::State::Unavailable;
+    // The program the item `exclude` names.
+    QString program_;
     QMenu menu_;
     QAction* enabled_ = nullptr;
     QAction* exclude_ = nullptr;
