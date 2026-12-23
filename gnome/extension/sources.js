@@ -25,6 +25,11 @@ export function reactivate(manager) {
     return true;
 }
 
+// Whether the current source is one of Punto.
+export function active(manager) {
+    return isPunto(manager.currentSource);
+}
+
 export function missing(manager) {
     return ENGINES.some(engine => !find(manager, engine));
 }
