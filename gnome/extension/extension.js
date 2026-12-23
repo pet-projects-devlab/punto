@@ -40,7 +40,7 @@ export default class PuntoExtension extends Extension {
         this._indicator = new Indicator(this._icon, this._texts, {
             onToggled: on => this._settings?.set_boolean('enabled', on),
             onExcluded: on => this._exclude(on),
-            onSettings: () => this.openPreferences(),
+            onSettings: () => this._showPreferences(),
         });
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._reviver = new Reviver(() => reactivate(this._sources), CLOCK);
@@ -110,6 +110,16 @@ export default class PuntoExtension extends Extension {
     _exclude(on) {
         const list = this._settings.get_strv('excluded-programs');
         this._settings.set_strv('excluded-programs', withProgram(list, this._focus.program, on));
+    }
+
+    // GNOME refuses to open a second window and leaves the first one where it is.
+    _showPreferences() {
+        const open = global.get_window_actors().map(actor => actor.meta_window).find(window =>
+            window.get_wm_class() === 'org.gnome.Shell.Extensions' && window.get_title() === this.metadata.name);
+        if (open)
+            Main.activateWindow(open);
+        else
+            this.openPreferences();
     }
 
     _showRefusal(reason) {

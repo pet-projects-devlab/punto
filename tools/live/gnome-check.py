@@ -895,33 +895,58 @@ class Preferences:
 
         return list(walk(root)) if root else []
 
-    def find(self, name, inside=None, usable=False):
-        """The first element with this name; with `usable` one that has an action."""
-        for node in self.nodes(self.find(inside) if inside else None):
-            if node.get_name() == name and (not usable or node.get_n_actions()):
-                return node
-        return None
+    def find(self, name, role=None, action=None):
+        """The first element with this name, with `action` only in the row of that action and the rows inside it."""
+        root = None
+        if action:
+            root = self.find(action, 'list item')
+            for _ in range(3):  # from the head of the row to the whole of it
+                root = root and root.get_parent()
+            if root is None:
+                return None
+        return next((node for node in self.nodes(root)
+                     if node.get_name() == name and role in (None, node.get_role_name())), None)
 
     def shows(self, text):
-        return any(text in (node.get_name(), node.get_description()) for node in self.nodes())
+        return self.find(text) is not None
 
-    def press(self, name, inside=None):
-        node = wait_for(lambda: self.find(name, inside, usable=True))
+    def press(self, name, role='push button', action=None):
+        node = wait_for(lambda: self.find(name, role, action))
         if node is None:
             report(f'Settings: {name!r} can be pressed', False)
-            return
-        node.do_action(0)
+        elif role == 'list item':  # a row has no action
+            if self.walk_to(name):
+                keyboard.chord('enter')
+            else:
+                report(f'Settings: the row {name!r} is reached with the keyboard', False)
+        else:
+            node.do_action(0)
         time.sleep(0.5)
+
+    def walk_to(self, name):
+        """Moves the focus to a row: with the arrow from row to row, otherwise with Tab."""
+        Atspi, _ = accessible('')
+        before = None
+        for _ in range(40):
+            focused = [node for node in self.nodes() if node.get_state_set().contains(Atspi.StateType.FOCUSED)]
+            if any(node.get_name() == name and node.get_role_name() == 'list item' for node in focused):
+                return True
+            place = [node.path for node in focused]
+            in_list = any(node.get_role_name() == 'list item' for node in focused)
+            keyboard.chord('down' if in_list and place != before else 'tab')
+            before = place
+            time.sleep(0.15)
+        return False
 
     def switched_on(self, name):
         Atspi, _ = accessible('')
-        return any(node.get_role() in (Atspi.Role.SWITCH, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.CHECK_BOX)
-                   and node.get_state_set().contains(Atspi.StateType.CHECKED) for node in self.nodes(self.find(name)))
+        node = self.find(name, 'check box')
+        return node is not None and node.get_state_set().contains(Atspi.StateType.CHECKED)
 
 
 def record_hotkey(window, action, *hotkey):
     """Opens the dialog of the action and presses a hotkey in it."""
-    window.press('Add hotkey', inside=action)
+    window.press('Add hotkey', action=action)
     keyboard.chord(*hotkey)
     time.sleep(0.4)
 
@@ -951,7 +976,7 @@ def settings_window():
         report('Settings: the window exists', False)
         return
 
-    window.press('Enabled')
+    window.press('Enabled', 'check box')
     expect('Settings: switched off in the window', setting('enabled'), 'false')
     setting('enabled', 'true')
     setting('excluded-programs', "['firefox']")
@@ -961,7 +986,7 @@ def settings_window():
 
     word, selected, inverted = 'Convert last word', 'Convert selection', 'Change case of selection'
     for action in (word, selected):
-        window.press(action)
+        window.press(action, 'list item')
     record_hotkey(window, word, 'leftshift', 'pause')
     report('Settings: a used hotkey is refused and the dialog stays open',
            window.shows('Already used: Convert selection') and setting('convert-word') == "['Pause']")
@@ -977,17 +1002,17 @@ def settings_window():
     record_hotkey(window, selected, 'leftctrl', 'leftshift', 'k')
     expect('Settings: a letter is stored for both layouts', setting('convert-selection'),
            "['<Shift>Pause', '<Control><Shift>k', '<Control><Shift>Cyrillic_el', '<Control><Shift>Cyrillic_EL']")
-    window.press('Add hotkey', inside=selected)
+    window.press('Add hotkey', action=selected)
     keyboard.chord('esc')
     time.sleep(0.4)
     report('Settings: Esc closes the dialog, not the window', window.active() and not window.shows('Press the hotkey'))
 
     setting('invert-case', "['F9']")
     time.sleep(0.4)
-    window.press('Reset to default', inside=inverted)
+    window.press('Reset to default', action=inverted)
     report('Settings: the reset button restores the default and goes away',
            setting('invert-case') == "['<Alt>Pause']" and window.shows('Alt+Pause')
-           and not window.find('Reset to default', inside=inverted), setting('invert-case'))
+           and not window.find('Reset to default', action=inverted), setting('invert-case'))
     window.close()
 
     app = Editor()
@@ -998,7 +1023,7 @@ def settings_window():
     expect('Settings: the recorded hotkey works at once', app.text(), CONVERTED)
     app.close()
     letter_hotkey()
-    excluded_program(window)
+    excluded_program(window, pointer)
 
 
 def letter_hotkey():
@@ -1025,25 +1050,30 @@ def letter_hotkey():
     app.close()
 
 
-def excluded_program(window):
+def excluded_program(window, pointer):
     # Opened again: the process of the first window may still run.
     window.open()
     window.press('Add program')
-    window.press('Text Editor')
+    keyboard.type('text ed')  # the search has the focus
+    time.sleep(0.5)
+    window.press('Text Editor', 'list item')
     expect('Settings: the chosen program is stored', setting('excluded-programs'), "['org.gnome.TextEditor']")
     names = [node.get_name() for node in window.nodes()]
     report('Settings: each program and action has one row after the window was opened again',
-           names.count('Remove Text Editor') == 1 and names.count('Enabled') <= 2, repr(names))
+           names.count('Remove Text Editor') == names.count('Add program') // 2 == 1
+           and names.count('Convert last word') == 2)
     for expected in (WORD, CONVERTED):
         app = Editor()
         one_word()
         expect(f'Settings: the word in a program {"excluded" if expected == WORD else "deleted"} in the window',
                app.text(), expected)
-        app.close()
         if expected == WORD:
-            window.open()
+            pointer.click('Punto')
+            pointer.click('Settings')
+            report('Settings: the menu brings the open window to the front', bool(wait_for(window.active)))
             window.press('Remove Text Editor')
             expect('Settings: the program is deleted', setting('excluded-programs'), '@as []')
+        app.close()
     window.close()
 
 
@@ -1206,6 +1236,8 @@ errors = [line for line in output('journalctl', '-q', '-o', 'cat', f'--since=@{i
 report('no message about the extension in the log', not errors, '\n'.join(errors))
 if preferences_processes:
     errors = output('journalctl', '-q', '-o', 'cat', f'--since=@{int(started)}',
-                    *(f'_PID={process}' for process in preferences_processes))
-    report('no message of the preferences in the log', not errors, errors)
+                    *(f'_PID={process}' for process in preferences_processes)).splitlines()
+    # The VM has no graphics card.
+    errors = [line for line in errors if not re.match('libEGL|MESA', line)]
+    report('no message of the preferences in the log', not errors, '\n'.join(errors))
 sys.exit(1 if failures else 0)
