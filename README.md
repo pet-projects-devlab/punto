@@ -124,7 +124,135 @@ Then log out and in again.
 
 - `setup/` — the scripts that set up Fcitx5 on KDE. They are generated: change `setup/src/`, then run `setup/generate.sh`.
 
-## Building from source
+## Building from source and installing
+
+The packages from [Releases](https://github.com/pet-projects-devlab/punto/releases) are the recommended way, see
+[Installation](#installation). An installation from source is not tracked by the package manager: it is not updated with the
+system, and you remove it yourself. On Arch and Manjaro you can build a real package instead, see
+[below](#arch-and-manjaro-a-package-from-source).
+
+Remove the packages of Punto first if they are installed, because both ways write the same files. Run the commands as your normal
+user, in this order.
+
+### KDE Plasma from source
+
+1\. Install what the build needs:
+
+```bash
+# Ubuntu 26.04
+sudo apt update
+sudo apt install git cmake ninja-build g++ gettext libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev qt6-base-dev
+# Fedora 45
+sudo dnf install git cmake ninja-build gcc-c++ gettext fcitx5-devel qt6-qtbase-devel
+# openSUSE Tumbleweed
+sudo zypper install git cmake ninja gcc-c++ gettext-tools fcitx5-devel qt6-widgets-devel qt6-dbus-devel
+# Arch / Manjaro (this also upgrades the system)
+sudo pacman -Syu --needed base-devel git cmake ninja fcitx5 qt6-base
+```
+
+2\. Build and install Punto. The prefix must be `/usr`: Fcitx5 looks for the addon only in its own folders.
+
+```bash
+git clone https://github.com/pet-projects-devlab/punto.git
+cd punto
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DPUNTO_TRAY=ON
+cmake --build build
+sudo cmake --install build
+```
+
+Keep the folder `punto`: the list of the installed files, which the removal needs, is in `build/install_manifest.txt`.
+
+3\. Set up Fcitx5, if it is not set up yet, with the script for your distribution. It also installs Fcitx5 itself and its settings
+window; [Setting up Fcitx5 with a script](#setting-up-fcitx5-with-a-script) says what it changes. Run one of these in the Plasma
+session, in the folder `punto`:
+
+```bash
+# Ubuntu 26.04
+bash setup/fcitx5-setup-ubuntu.sh
+# Fedora 45
+bash setup/fcitx5-setup-fedora.sh
+# openSUSE Tumbleweed
+bash setup/fcitx5-setup-opensuse.sh
+# Arch Linux
+bash setup/fcitx5-setup-arch.sh
+# Manjaro
+bash setup/fcitx5-setup-manjaro.sh
+```
+
+4\. Log out and in again. The icon of Punto is in the tray, and **Pause** converts the last word.
+
+To remove Punto, run this in the folder `punto`, then log out and in again. Fcitx5 and its settings stay.
+
+```bash
+sudo xargs rm -v < build/install_manifest.txt
+```
+
+### Arch and Manjaro: a package from source
+
+`makepkg` builds the two packages against the libraries of your system, so this also works on Manjaro, whose libraries can be older
+or newer than those the released package was built with. The tests run during the build. The recipe needs an archive of the source, which
+`git archive` makes:
+
+```bash
+sudo pacman -Syu --needed base-devel git
+git clone https://github.com/pet-projects-devlab/punto.git
+cd punto
+version=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+git archive --prefix="fcitx5-punto-$version/" -o "packaging/arch/fcitx5-punto-$version.tar.gz" HEAD
+cd packaging/arch
+makepkg -si
+```
+
+Then go on with steps 3 and 4 above; the scripts are in the folder `setup` of `punto`. To remove the packages (on Arch there is also
+`fcitx5-punto-debug`):
+
+```bash
+sudo pacman -R $(pacman -Qq | grep punto)
+```
+
+### GNOME from source
+
+For Ubuntu 26.04 with GNOME 50 only.
+
+1\. Install what the build needs:
+
+```bash
+sudo apt update
+sudo apt install git cmake ninja-build g++ pkgconf libibus-1.0-dev libglib2.0-bin gjs
+```
+
+2\. Build and install Punto. The last command makes the settings of Punto known to the system.
+
+```bash
+git clone https://github.com/pet-projects-devlab/punto.git
+cd punto
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DPUNTO_FCITX5=OFF -DPUNTO_TRAY=OFF -DPUNTO_IBUS=ON -DPUNTO_GNOME=ON
+cmake --build build
+sudo cmake --install build
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas
+```
+
+Keep the folder `punto`: the removal needs `build/install_manifest.txt`.
+
+3\. Turn Punto on for your user, without `sudo`:
+
+```bash
+punto-gnome-setup
+```
+
+4\. Log out and in again at once: until then only the US layout works.
+
+To remove Punto, undo the setup first, otherwise the Russian layout is missing after the next login. Run this in the folder `punto`,
+then log out and in again:
+
+```bash
+punto-gnome-setup --undo
+sudo xargs rm -v < build/install_manifest.txt
+sudo rm -r /usr/share/gnome-shell/extensions/punto@devlab.by
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas
+```
+
+## Development
 
 You need CMake 3.25+, a C++20 compiler, gettext, the Fcitx5 development files (5.1.7+), Qt 6.4+ (Widgets, DBus)
 for the tray program and Catch2 v3 for the tests.
