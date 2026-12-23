@@ -34,3 +34,8 @@ option(PUNTO_IBUS "Build the IBus engine program" OFF)
 if(PUNTO_IBUS)
     add_subdirectory(ibus)
 endif()
+
+option(PUNTO_GNOME "Install the GNOME Shell extension" OFF)
+if(PUNTO_GNOME)
+    add_subdirectory(gnome)
+endif()
