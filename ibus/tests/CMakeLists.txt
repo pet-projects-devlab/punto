@@ -17,4 +17,6 @@ configure_file(${PROJECT_SOURCE_DIR}/ibus/data/punto.xml.in ${CMAKE_CURRENT_BINA
 configure_file(run-ibus-tests.in ${CMAKE_CURRENT_BINARY_DIR}/run-ibus-tests @ONLY
     FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
+target_compile_definitions(punto_ibus_daemon_tests PRIVATE PUNTO_IBUS_PROGRAM="${PUNTO_IBUS_PROGRAM}")
+
 add_test(NAME punto_ibus_daemon_tests COMMAND ${CMAKE_CURRENT_BINARY_DIR}/run-ibus-tests)
