@@ -1,5 +1,5 @@
 #!/bin/bash
-# Live checks of the IBus engine in a GNOME session on another machine, normally a VM: the checks type into the
+# Live checks of the IBus engine and the Shell extension in a GNOME session on another machine, normally a VM: the checks type into the
 # focused window there and restart its session.
 #
 # PUNTO_GNOME_SSH is the command that reaches the machine, e.g. "ssh user@vm". Needed there: sudo without
@@ -7,8 +7,10 @@
 # /dev/uinput.
 #
 # Usage, from the checkout root:
-#   tools/live/gnome.sh install           build HEAD there, install it to /usr, set both sources, restart the session
+#   tools/live/gnome.sh install           build HEAD there, install it to /usr, set both sources, restart the session,
+#                                         enable the extension
 #   tools/live/gnome.sh check [part...]   run checks (default: all); the parts are listed in gnome-check.py
+#   tools/live/gnome.sh bare              a session with the extension, but without the engine and its settings
 #   tools/live/gnome.sh sessions [count]  restart the session `count` times (5) and type a word after each start
 set -euo pipefail
 
@@ -36,13 +38,16 @@ case ${1:-} in
         git -c core.autocrlf=false archive HEAD | on_vm 'set -e
 rm -rf ~/punto-src && mkdir ~/punto-src && tar -x -C ~/punto-src
 cd ~/punto-src
-cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DPUNTO_IBUS=ON -DPUNTO_FCITX5=OFF -DBUILD_TESTING=OFF >/dev/null
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DPUNTO_IBUS=ON -DPUNTO_GNOME=ON -DPUNTO_FCITX5=OFF -DBUILD_TESTING=OFF >/dev/null
 cmake --build build >build.log || { cat build.log >&2; exit 1; }
 sudo cmake --install build
 sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
         on_vm "$in_session
 gsettings set org.gnome.desktop.input-sources sources \"[('ibus', 'punto-us'), ('ibus', 'punto-ru')]\""
         restart_session
+        on_vm "$in_session
+gnome-extensions enable punto@devlab.by; sleep 2
+gnome-extensions info punto@devlab.by | tee /dev/stderr | grep -q 'State: ACTIVE'"
         ;;
     check)
         shift
@@ -57,6 +62,22 @@ python3 /tmp/gnome-check.py $*"
             on_vm "$in_session
 python3 /tmp/gnome-check.py first"
         done
+        ;;
+    bare)
+        on_vm 'mkdir -p ~/punto-away && sudo mv /usr/share/glib-2.0/schemas/org.punto.ibus.gschema.xml \
+/usr/share/ibus/component/punto.xml /usr/libexec/ibus-engine-punto ~/punto-away/
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
+        restart_session
+        on_vm 'cat >/tmp/gnome-check.py' <"$(dirname "$0")/gnome-check.py"
+        result=0
+        on_vm "$in_session
+python3 /tmp/gnome-check.py bare" || result=$?
+        on_vm 'sudo mv ~/punto-away/org.punto.ibus.gschema.xml /usr/share/glib-2.0/schemas/
+sudo mv ~/punto-away/punto.xml /usr/share/ibus/component/
+sudo mv ~/punto-away/ibus-engine-punto /usr/libexec/
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
+        restart_session
+        exit $result
         ;;
     *)
         sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2

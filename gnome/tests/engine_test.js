@@ -68,6 +68,9 @@ test('Real engine and extension work together', async () => {
     field.type('ghbdtn');
     field.press(IBus.KEY_Pause, PAUSE);
     await until(() => requests.length === 1);
+    // The Shell activates the engine asked for; the word survives that.
+    equal(bus.set_global_engine(requests[0]), true, 'requested engine active');
+    equal(await until(() => field.text === 'привет', 1000), true, `word converted (${field.text})`);
     field.press(IBus.KEY_Pause, PAUSE);
     await until(() => requests.length === 2, 1000);
     equal(requests, ['punto-ru', 'punto-us'], 'requests');
