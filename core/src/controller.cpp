@@ -1,5 +1,7 @@
 #include <punto/controller.hpp>
 
+#include <punto/programs.hpp>
+
 #include <utility>
 
 namespace punto {
@@ -13,12 +15,22 @@ constexpr std::chrono::milliseconds kCommitDelay{30};
 
 Controller::Controller(Port& port) : port_(port) {}
 
-void Controller::configure(Settings) {}
+void Controller::configure(Settings settings) {
+    settings_ = std::move(settings);
+    // The erasing of a started conversion has already been requested, so its text must follow.
+    flush_pending_commit();
+    session_.reset();
+    last_key_text_.clear();
+}
 
 bool Controller::press(const FieldId& field, const KeyPress& key) {
     // Own commits of the previous key were told about right after it, and those of a timer at once;
     // anything still expected now was lost or changed (e.g. by a commit filter).
     own_commits_.clear();
+    last_program_ = port_.program(field);
+    if (!works_in(field)) {
+        return false;
+    }
     last_key_text_.clear();
     // A key pressed before the delayed commit gets the converted text in front of it.
     flush_pending_commit();
@@ -31,14 +43,20 @@ bool Controller::press(const FieldId& field, const KeyPress& key) {
 
 void Controller::release(const Modifiers&) {}
 
-void Controller::typed(const FieldId&, const KeyInput& input) {
+void Controller::typed(const FieldId& field, const KeyInput& input) {
+    if (!works_in(field)) {
+        return;
+    }
     session_.key(input);
     last_key_text_ = input.text;
 }
 
-void Controller::committed(const FieldId&, const std::string& text) {
+void Controller::committed(const FieldId& field, const std::string& text) {
     if (!own_commits_.empty() && own_commits_.front() == text) {
         own_commits_.pop_front();
+        return;
+    }
+    if (!works_in(field)) {
         return;
     }
     if (!last_key_text_.empty() && last_key_text_ == text) {
@@ -81,6 +99,10 @@ void Controller::timer_expired(Timer timer) {
 
 const std::string& Controller::last_program() const {
     return last_program_;
+}
+
+bool Controller::works_in(const FieldId& field) {
+    return settings_.enabled && !is_listed(settings_.excluded_programs, port_.program(field));
 }
 
 void Controller::convert_word(const FieldId& field) {
