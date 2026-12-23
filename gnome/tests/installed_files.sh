@@ -7,7 +7,7 @@ DESTDIR=$folder cmake --install "$1" --prefix /usr >"$folder/log" 2>&1 || { cat 
 extension=$folder/usr/share/gnome-shell/extensions/punto@devlab.by
 cd "$extension" || exit 1
 result=0
-for file in metadata.json extension.js icons/punto-symbolic.svg \
+for file in metadata.json extension.js prefs.js icons/punto-symbolic.svg \
     $(sed -n "s/.* from '\.\/\([^']*\)';\$/\1/p" ./*.js | sort -u); do
     [ -s "$file" ] || { echo "missing: $file" >&2; result=1; }
 done
