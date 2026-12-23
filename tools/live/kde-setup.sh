@@ -9,6 +9,7 @@
 #   tools/live/kde-setup.sh DISTRO setup          copy the script there and run it in the session, as a user does it
 #   tools/live/kde-setup.sh DISTRO again          run it a second time: the same Fcitx5 process, no new backup folder
 #   tools/live/kde-setup.sh DISTRO login          log out and in
+#   tools/live/kde-setup.sh ubuntu x11            install the Plasma X11 session, use it for the automatic login (SDDM), log in again
 #   tools/live/kde-setup.sh DISTRO logins [N]     N times (10) log out and in, each time with the check "session"
 #   tools/live/kde-setup.sh DISTRO punto FILE...  install the packages of Punto; then log in again
 #   tools/live/kde-setup.sh DISTRO check [part...]  parts of kde-check.py: session hotkeys convert (default: all)
@@ -71,6 +72,13 @@ after=$(now); echo "$after"
 echo "FAIL: Second run in a live session changes nothing, before: $before"; exit 1'
         ;;
     login) login ;;
+    x11)
+        on_vm 'sudo apt-get install -y plasma-session-x11 && ls /usr/share/xsessions
+printf "[Autologin]\nSession=plasmax11\n" | sudo tee /etc/sddm.conf.d/zzz-x11.conf >/dev/null'
+        login
+        on_vm "$in_session"'
+echo "session: $XDG_SESSION_TYPE"; [ "$XDG_SESSION_TYPE" = x11 ]'
+        ;;
     logins)
         good=0 count=${1:-10}
         for ((i = 1; i <= count; i++)); do
@@ -96,8 +104,9 @@ echo "FAIL: Second run in a live session changes nothing, before: $before"; exit
         ;;
     replace)
         on_vm "$in_session"'
-(setsid fcitx5 -r >/dev/null 2>&1 </dev/null &); sleep 6
-for pid in $(pgrep -x fcitx5); do echo "Fcitx5 $pid, parent: $(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d " ")")"; done'
+echo "before: $(pgrep -x fcitx5 | xargs)"
+(setsid fcitx5 -r >/tmp/fcitx5-r.log 2>&1 </dev/null &); sleep 6
+for pid in $(pgrep -x fcitx5); do echo "after: $pid, parent: $(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d " ")")"; done'
         ;;
     shots)
         mkdir -p "${1:?folder}"

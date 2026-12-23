@@ -146,7 +146,7 @@ def hotkeys(keyboard):
     monitor = subprocess.Popen(['dbus-monitor', '--session', "interface='org.kde.osdService',member='kbdLayoutChanged'"],
                                stdout=open(monitor_log, 'w'), stderr=subprocess.DEVNULL)
     time.sleep(1)
-    popups = lambda: [l.split('"')[1] for l in monitor_log.read_text().splitlines() if l.strip().startswith('string "')]
+    popups = lambda: [l.split('"')[1] for l in monitor_log.read_text().splitlines() if l.strip().startswith('string "') and 'string ":' not in l]
     for modifier, title in (('leftctrl', 'Control+Space'), ('leftmeta', 'Super+Space')):
         good, notes = 0, []
         fcitx('SetCurrentIM', 's', 'keyboard-us')
