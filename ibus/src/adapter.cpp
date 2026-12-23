@@ -20,6 +20,8 @@ constexpr const char* kShell = "gnome-shell";
 constexpr const char* kNobody = "fake";
 // GTK under XWayland resets the field about 2 ms after a BackSpace or an own output.
 constexpr std::chrono::milliseconds kOwnResetTime = 50ms;
+// A click may reset the field this long after it changed the selection.
+constexpr std::chrono::milliseconds kResetTime = 50ms;
 // A held key repeats its press more often than this.
 constexpr std::chrono::milliseconds kRepeatTime = 1s;
 // The longest text replaced: a message of Wayland holds 4096 bytes, and one commit has to do. Applications cut
@@ -82,6 +84,13 @@ std::size_t offset(const std::string& text, std::size_t position) {
     return at;
 }
 
+// The report of a field that holds nothing but the selected `text`.
+Report selected(const std::string& text) {
+    const auto length = static_cast<std::size_t>(
+        std::ranges::count_if(text, [](char c) { return (static_cast<unsigned char>(c) & 0xC0U) != 0x80U; }));
+    return Report{text, length, 0};
+}
+
 // Whether the selection is too long, or may be longer than the report tells.
 bool too_long(const Report& report) {
     const auto begin = offset(report.text, std::min(report.cursor, report.anchor));
@@ -96,8 +105,9 @@ Adapter::Adapter(Host& host) : host_(host), queue_(host), controller_(*this) {}
 
 bool Adapter::key(Layout engine, const RawKey& key) {
     engine_ = engine;
-    const bool consumed = key.released() ? released(key) : repeats(key) || pressed(key);
-    request_switch();
+    const bool consumed =
+        key.released() ? hold(key) || released(key) : repeats(key) || hold(key) || pressed(key);
+    proceed();
     return consumed;
 }
 
@@ -142,10 +152,8 @@ bool Adapter::pressed(const RawKey& key) {
         }
         if (unsafe()) {
             host_.refuse(Refusal::Program);
-        } else if (too_long(*report_)) {
-            host_.refuse(Refusal::TooLong);
         } else {
-            run(press, *report_);
+            action_ = Action{press};
         }
         return true;
     }
@@ -170,32 +178,153 @@ bool Adapter::pressed(const RawKey& key) {
 }
 
 bool Adapter::released(const RawKey& key) {
-    if (held_hotkey_ && held_hotkey_->code == key.keycode) {
-        held_hotkey_.reset();
+    if (action_) {
+        // An undo it starts must not run before it.
+        late_releases_.push_back(still_held(key));
+    } else {
+        controller_.release(still_held(key));
     }
-    controller_.release(still_held(key));
     if (std::erase(consumed_, key.keycode) > 0) {
         return true;
     }
     return queue_.hold(key);
 }
 
-void Adapter::run(const KeyPress& press, const Report& field) {
+bool Adapter::hold(const RawKey& key) {
+    if (key.released()) {
+        if (held_hotkey_ && held_hotkey_->code == key.keycode) {
+            held_hotkey_.reset();
+        }
+        const auto last = std::find_if(held_keys_.rbegin(), held_keys_.rend(),
+                                       [&](const RawKey& held) { return held.keycode == key.keycode; });
+        if (last == held_keys_.rend() || last->released()) {
+            return false;  // its press was not held back
+        }
+    } else if (action_ && is_shortcut(key)) {
+        while (action_) {  // a key held back may have started another one
+            cancel_action();
+            proceed();
+        }
+        return false;
+    }
+    if (!action_) {
+        return false;
+    }
+    queue_.key_pressed();
+    held_keys_.push_back(key);
+    return true;
+}
+
+void Adapter::proceed() {
+    for (;;) {
+        if (action_) {
+            request_switch();
+            if (action_->asked || wanted_ || switching_ || text_follows_ || !queue_.idle()) {
+                return;
+            }
+            start_action();
+        } else if (!held_keys_.empty()) {
+            const auto key = std::move(held_keys_.front());
+            held_keys_.pop_front();
+            if (!(key.released() ? released(key) : pressed(key))) {
+                host_.send_key(key);
+            }
+        } else {
+            request_switch();
+            return;
+        }
+    }
+}
+
+bool Adapter::selection_reported() const {
+    return report_ && report_->cursor != report_->anchor && reported_at_ > outdated_at_ && report_ != previous_report_;
+}
+
+void Adapter::start_action() {
+    if (selection_reported()) {
+        if (too_long(*report_)) {
+            refuse_action(Refusal::TooLong);
+        } else {
+            run_action(*report_);
+        }
+        return;
+    }
+    if (host_.read_primary(++request_)) {
+        action_->asked = true;
+        host_.start_answer_limit();
+    } else {
+        run_action(nothing_selected());
+    }
+}
+
+Report Adapter::nothing_selected() const {
+    auto field = report_.value_or(Report{});
+    field.anchor = field.cursor;
+    return field;
+}
+
+void Adapter::primary_read(std::uint32_t request, std::chrono::steady_clock::time_point changed, bool too_long,
+                           const std::string& text) {
+    if (!action_ || !action_->asked || request != request_) {
+        return;
+    }
+    if (changed <= outdated_at_ || (text.empty() && !too_long)) {
+        run_action(nothing_selected());
+    } else if (too_long || text.size() > kMaxBytes) {
+        refuse_action(Refusal::TooLong);
+    } else {
+        run_action(selected(text));
+    }
+    proceed();
+}
+
+void Adapter::answer_expired() {
+    if (action_ && action_->asked) {
+        refuse_action(Refusal::NoAnswer);
+        proceed();
+    }
+}
+
+void Adapter::run_action(const Report& field) {
+    const auto press = action_->press;
     const auto requested = requested_;
-    const auto wanted = wanted_;
+    const auto outdated_at = outdated_at_;
+    action_.reset();
+    host_.stop_answer_limit();
     running_on_ = field;
     controller_.reported(*field_);  // so that it takes the report as a new one
-    send_commits();
     static_cast<void>(controller_.press(*field_, press));  // consumed in any case
     running_on_.reset();
     if (commits_.size() > kMaxBytes) {
+        // Nothing of it happened: the selection can still be used.
         commits_.clear();
         requested_ = requested;
-        wanted_ = wanted;
+        wanted_.reset();
         controller_.reset();
+        outdated_at_ = outdated_at;
         host_.refuse(Refusal::TooLong);
     }
     send_commits();
+    tell_releases();
+}
+
+void Adapter::refuse_action(Refusal reason) {
+    cancel_action();
+    host_.refuse(reason);
+}
+
+void Adapter::cancel_action() {
+    if (action_) {
+        action_.reset();
+        host_.stop_answer_limit();
+        tell_releases();
+    }
+}
+
+void Adapter::tell_releases() {
+    for (const auto& held : std::exchange(late_releases_, {})) {
+        controller_.release(held);
+    }
 }
 
 void Adapter::send_commits() {
@@ -205,6 +334,9 @@ void Adapter::send_commits() {
 }
 
 void Adapter::focus_in(Layout engine, const FieldInfo& field) {
+    // Also where Punto does not work: the controller cares only for the other fields, and the program told may
+    // still be the previous one.
+    outdated_at_ = host_.now();
     if (switching_) {
         if (field.client == kNobody) {
             focus_out();
@@ -253,12 +385,16 @@ void Adapter::end_field() {
     if (!field_) {
         return;
     }
+    cancel_action();
+    held_keys_.clear();
     // The queue first: it drops the text the controller then still commits.
     queue_.focus_out();
     controller_.focus_out(*field_);
     send_commits();
     field_.reset();
-    report_.reset();
+    if (report_) {
+        previous_report_ = std::exchange(report_, std::nullopt);
+    }
     requested_.reset();
     wanted_.reset();
 }
@@ -272,6 +408,13 @@ void Adapter::reset() {
         held_back_.push_back(HeldBack::Reset);
         return;
     }
+    reset_field();
+    proceed();
+}
+
+void Adapter::reset_field() {
+    cancel_action();
+    outdated_at_ = std::max(outdated_at_, host_.now() - kResetTime);
     controller_.reset();
 }
 
@@ -296,13 +439,17 @@ void Adapter::reported(const Report& report) {
         return;
     }
     report_ = report;
+    reported_at_ = host_.now();
+    if (report != previous_report_) {
+        previous_report_.reset();
+    }
     if (!report.text.empty()) {
         reports_text_ = true;
         queue_.set_way(way());
     }
     queue_.reported(report);
     controller_.reported(*field_);
-    request_switch();
+    proceed();
 }
 
 bool Adapter::is_application() const {
@@ -320,12 +467,12 @@ EraseWay Adapter::way() const {
 void Adapter::timer_expired(Timer timer) {
     controller_.timer_expired(timer);
     send_commits();
-    request_switch();
+    proceed();
 }
 
 void Adapter::wait_expired() {
     queue_.wait_expired();
-    request_switch();
+    proceed();
 }
 
 void Adapter::switch_expired() {
@@ -352,38 +499,32 @@ void Adapter::end_switch() {
     host_.stop_switch_limit();
     for (const auto event : std::exchange(held_back_, {})) {
         if (event == HeldBack::Reset) {
-            controller_.reset();
+            reset_field();
         } else {
             focus_out();
         }
     }
     queue_.pause(false);
-    request_switch();
+    proceed();
 }
 
 void Adapter::configure(Hotkeys hotkeys, Settings settings) {
+    cancel_action();
     hotkeys_ = std::move(hotkeys);
     settings_ = settings;
     controller_.configure(std::move(settings));
     send_commits();
-    request_switch();
+    proceed();
 }
 
 void Adapter::set_program(const std::string& program) {
     program_ = program;
 }
 
-void Adapter::set_primary(const std::string& text) {
-    primary_ = text;
-}
-
-void Adapter::answer_expired() {}
-
-void Adapter::primary_read(std::uint32_t, std::chrono::steady_clock::time_point, bool, const std::string&) {}
-
 void Adapter::extension_gone() {
     program_.clear();
-    primary_.clear();
+    cancel_action();
+    proceed();
 }
 
 void Adapter::commit(const FieldId& field, const std::string& text) {
@@ -428,7 +569,7 @@ void Adapter::stop_timer(Timer timer) {
 }
 
 void Adapter::clear_primary() {
-    primary_.clear();
+    outdated_at_ = host_.now();
 }
 
 bool Adapter::exists(const FieldId& field) {
@@ -450,8 +591,8 @@ std::optional<Report> Adapter::report(const FieldId& field) {
     return running_on_ ? running_on_ : report_;
 }
 
-std::string Adapter::primary(const FieldId& field) {
-    return exists(field) ? primary_ : std::string{};
+std::string Adapter::primary(const FieldId&) {
+    return {};  // run_action() tells it as the report
 }
 
 std::optional<Layout> Adapter::layout(const FieldId&) {

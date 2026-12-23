@@ -15,18 +15,6 @@ constexpr std::chrono::milliseconds kConfirmLimit = 250ms;
 // How long a text is kept for the return of its field.
 constexpr std::chrono::seconds kKeepTime = 60s;
 
-// A key that is, or is pressed with, Ctrl, Alt, Super, Meta or Hyper: a shortcut, perhaps of the desktop.
-bool is_shortcut(const RawKey& key) {
-    constexpr std::uint32_t kControlL = 0xFFE3;
-    constexpr std::uint32_t kControlR = 0xFFE4;
-    constexpr std::uint32_t kMetaL = 0xFFE7;  // Meta, Alt, Super and Hyper, left and right
-    constexpr std::uint32_t kHyperR = 0xFFEE;
-    using namespace key_state;
-    return key.keyval == kControlL || key.keyval == kControlR ||
-           (key.keyval >= kMetaL && key.keyval <= kHyperR) ||
-           (key.state & (kControl | kAlt | kMod4 | kSuper | kHyper | kMeta)) != 0;
-}
-
 // `report` without the `count` characters left of the cursor; nothing when it cannot be the text from before
 // the erasing.
 std::optional<Report> without_erased(const Report& report, std::size_t count) {
@@ -51,6 +39,17 @@ std::optional<Report> without_erased(const Report& report, std::size_t count) {
 }
 
 }  // namespace
+
+bool is_shortcut(const RawKey& key) {
+    constexpr std::uint32_t kControlL = 0xFFE3;
+    constexpr std::uint32_t kControlR = 0xFFE4;
+    constexpr std::uint32_t kMetaL = 0xFFE7;  // Meta, Alt, Super and Hyper, left and right
+    constexpr std::uint32_t kHyperR = 0xFFEE;
+    using namespace key_state;
+    return key.keyval == kControlL || key.keyval == kControlR ||
+           (key.keyval >= kMetaL && key.keyval <= kHyperR) ||
+           (key.state & (kControl | kAlt | kMod4 | kSuper | kHyper | kMeta)) != 0;
+}
 
 OutputQueue::OutputQueue(OutputSink& sink) : sink_(sink) {}
 

@@ -80,8 +80,8 @@ public:
     bool switch_engine(Layout layout) override { return switcher_(layout); }
     std::string decimal_separator() override;
     bool read_primary(std::uint32_t) override { return false; }
-    void start_answer_limit() override {}
-    void stop_answer_limit() override {}
+    void start_answer_limit() override;
+    void stop_answer_limit() override { answer_limit_.stop(); }
     void refuse(Refusal) override {}
 
 private:
@@ -93,6 +93,7 @@ private:
     Timeout commit_{[this] { adapter_.timer_expired(Timer::Commit); }};
     Timeout undo_{[this] { adapter_.timer_expired(Timer::Undo); }};
     Timeout switch_limit_{[this] { adapter_.switch_expired(); }};
+    Timeout answer_limit_{[this] { adapter_.answer_expired(); }};
     IBusFactory* factory_ = nullptr;
     IBusEngine* focused_ = nullptr;
 };

@@ -87,8 +87,6 @@ void Link::on_call(GDBusConnection*, const gchar* sender, const gchar*, const gc
             g_variant_get(arguments, "(&s)", &text);
             if (called == "SetProgram") {
                 self->adapter_.set_program(text);
-            } else {
-                self->adapter_.set_primary(text);
             }
         }
     });

@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -84,7 +85,6 @@ public:
 
     // Facts told by the Shell extension; kept in memory only.
     void set_program(const std::string& program);
-    void set_primary(const std::string& text);
     // The primary selection and the time of its last change; `too_long` when the text is left out for that.
     void primary_read(std::uint32_t request, std::chrono::steady_clock::time_point changed, bool too_long,
                       const std::string& text);
@@ -115,8 +115,25 @@ private:
     [[nodiscard]] bool works() const;
     // Whether an action in the field might lose or misplace text.
     [[nodiscard]] bool unsafe() const;
-    // Lets the controller act on the selection of `field`.
-    void run(const KeyPress& press, const Report& field);
+    // Whether the field told of a selection that is not outdated.
+    [[nodiscard]] bool selection_reported() const;
+    // The last report of the field without its selection, which does not count.
+    [[nodiscard]] Report nothing_selected() const;
+    // Goes on with what waits for the output, the own switch or the action: the action itself, then the keys held
+    // back by it, then the switch. To be called at the end of every event.
+    void proceed();
+    // Runs the action, or asks for the selection first.
+    void start_action();
+    // Lets the controller carry out the action on the selection of `field`.
+    void run_action(const Report& field);
+    void refuse_action(Refusal reason);
+    // Ends the action without carrying it out.
+    void cancel_action();
+    // Tells the controller of the releases that passed during the action.
+    void tell_releases();
+    // True when the key is held back by the action. A shortcut cancels it instead.
+    [[nodiscard]] bool hold(const RawKey& key);
+    void reset_field();
     // Passes what the controller committed during an event to the queue, as one text.
     void send_commits();
     // The client is an application by itself, neither GNOME Shell nor unknown.
@@ -143,6 +160,11 @@ private:
     bool can_report_ = false;
     bool reports_text_ = false;  // it reported a text that is not empty
     std::optional<Report> report_;
+    std::chrono::steady_clock::time_point reported_at_;
+    // The last report of the previous field, until this one sent a different one: IBus may repeat it.
+    std::optional<Report> previous_report_;
+    // Selections from before this time do not count.
+    std::chrono::steady_clock::time_point outdated_at_;
 
     Layout engine_ = Layout::Us;  // of the active engine
     // The layout of the latest switch the controller asked for. It counts as the active one until the next
@@ -159,7 +181,16 @@ private:
         std::chrono::steady_clock::time_point pressed;  // the latest press, repeated ones included
     };
     std::optional<HeldHotkey> held_hotkey_;
-    std::optional<Report> running_on_;  // what the controller is told of the field during run()
+    // A selection hotkey that has not taken effect.
+    struct Action {
+        KeyPress press;
+        bool asked = false;  // for the primary selection; before that it waits for the output and the own switch
+    };
+    std::optional<Action> action_;
+    std::uint32_t request_ = 0;            // number of the latest request for the primary selection
+    std::deque<RawKey> held_keys_;         // pressed during the action, with their releases
+    std::vector<Modifiers> late_releases_;  // still held after each release that passed during the action
+    std::optional<Report> running_on_;  // what the controller is told of the field during run_action()
     std::string commits_;               // of the controller, not yet passed to the queue
     std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue
     bool text_follows_ = false;     // the timer of the text runs
@@ -167,7 +198,6 @@ private:
     std::optional<std::chrono::steady_clock::time_point> backspace_passed_;
 
     std::string program_;
-    std::string primary_;
 };
 
 }  // namespace punto::ibus

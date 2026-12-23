@@ -42,6 +42,9 @@ struct RawKey {
     [[nodiscard]] bool released() const { return (state & key_state::kRelease) != 0; }
 };
 
+// A key that is, or is pressed with, Ctrl, Alt, Super, Meta or Hyper: a shortcut, perhaps of the desktop.
+[[nodiscard]] bool is_shortcut(const RawKey& key);
+
 // Carries out the output at once.
 class OutputSink {
 public:

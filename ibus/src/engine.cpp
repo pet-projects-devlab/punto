@@ -227,6 +227,7 @@ namespace {
 
 constexpr guint kBackSpaceCode = 14;  // evdev KEY_BACKSPACE; GNOME Shell adds the 8 of X11
 constexpr std::chrono::milliseconds kSwitchLimit{500};
+constexpr std::chrono::milliseconds kAnswerLimit{1000};
 
 }  // namespace
 
@@ -309,6 +310,10 @@ std::string IBusHost::decimal_separator() {
 
 void IBusHost::start_switch_limit() {
     switch_limit_.start(kSwitchLimit);
+}
+
+void IBusHost::start_answer_limit() {
+    answer_limit_.start(kAnswerLimit);
 }
 
 }  // namespace punto::ibus

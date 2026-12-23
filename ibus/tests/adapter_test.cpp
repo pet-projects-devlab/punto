@@ -560,11 +560,8 @@ TEST_CASE("Facts end with the extension") {
     Fixture f;
     f.focus();
     f.adapter.set_program("gedit");
-    f.adapter.set_primary("text");
-    CHECK(f.adapter.primary("1") == "text");
     f.adapter.extension_gone();
     CHECK(f.adapter.program("1").empty());
-    CHECK(f.adapter.primary("1").empty());
 }
 
 TEST_CASE("Focus of an unknown client counts as a field") {
@@ -1048,7 +1045,8 @@ TEST_CASE("Keys pressed before the answer follow the action") {
     f.action();
     CHECK(f.host.take() == Lines{"read 1"});
     SECTION("text") {
-        CHECK_FALSE(f.type(" z"));
+        CHECK_FALSE(f.tap(' ', " "));
+        CHECK_FALSE(f.tap('z', "z"));
         CHECK(f.host.take().empty());
         f.answer("ghbdtn");
         CHECK(f.finish() == Lines{"commit привет", "key  ", "release  ", "key z", "release z", "switch ru"});
