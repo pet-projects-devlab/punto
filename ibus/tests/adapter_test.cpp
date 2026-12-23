@@ -19,7 +19,9 @@ using punto::Timer;
 namespace {
 
 constexpr std::uint32_t kPause = 0xFF13;
+constexpr std::uint32_t kBreak = 0xFF6B;
 constexpr std::uint32_t kBackSpace = 0xFF08;
+constexpr std::uint32_t kShiftL = 0xFFE1;
 const std::string kShell = "gnome-shell";
 const std::string kGtk = "gtk3-im:app";
 
@@ -56,7 +58,35 @@ struct Fixture {
         turn();
         return pressed && released;
     }
-    void report(const std::string& text) { adapter.reported(at_end(text)); }
+    // The reports and the selection hotkeys come at a later time than everything before.
+    void report(const std::string& text) {
+        host.time += 1ms;
+        adapter.reported(at_end(text));
+    }
+    // The field reports that all of its text is selected.
+    void select(const std::string& text) {
+        auto report = at_end(text);
+        report.anchor = 0;
+        host.time += 1ms;
+        adapter.reported(report);
+    }
+    // Presses and releases a selection hotkey, then its modifier; true when the hotkey is consumed.
+    bool action(std::uint32_t state = key_state::kShift, std::uint32_t keyval = kPause) {
+        host.time += 1ms;
+        const bool pressed = adapter.key(engine, press(keyval, "", state));
+        const bool released = adapter.key(engine, release(keyval, "", state));
+        if (state == key_state::kShift) {
+            CHECK_FALSE(adapter.key(engine, release(kShiftL, "", state)));
+        }
+        return pressed && released;
+    }
+    // The undo waits for this after the modifiers are released.
+    void undo_time() {
+        if (host.timers.erase(Timer::Undo) != 0) {
+            adapter.timer_expired(Timer::Undo);
+        }
+        turn();
+    }
     // The wait of the queue ends.
     void expire() {
         if (host.wait) {
@@ -568,4 +598,255 @@ TEST_CASE("Own switch to an engine that does not know its client keeps only the 
     // The client may have changed to GNOME Shell meanwhile.
     CHECK(f.adapter.client().empty());
     CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
+}
+
+namespace {
+
+std::string repeated(std::size_t count, const std::string& text) {
+    std::string result;
+    for (std::size_t i = 0; i < count; ++i) {
+        result += text;
+    }
+    return result;
+}
+
+}  // namespace
+
+TEST_CASE("Selection hotkeys act on the selected text") {
+    struct Case {
+        std::uint32_t state, keyval;
+        std::string selected;
+        Lines output;
+    };
+    const auto each = GENERATE(
+        Case{key_state::kShift, kPause, "ghbdtn", {"commit привет", "switch ru"}},
+        Case{key_state::kAlt, kPause, "ghbdtn", {"key ffe3", "release ffe3", "commit GHBDTN"}},
+        Case{key_state::kControl, kBreak, "привет", {"commit privet"}},
+        Case{key_state::kControl | key_state::kShift, kBreak, "247", {"commit Two hundred forty-seven"}});
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.select(each.selected);
+    CHECK(f.action(each.state, each.keyval));
+    f.undo_time();
+    CHECK(f.finish() == each.output);
+}
+
+TEST_CASE("Long replacement is one commit") {
+    Fixture f;
+    f.focus();
+    f.select(std::string(1900, 'f'));
+    f.action();
+    CHECK(f.finish() == Lines{"commit " + repeated(1900, "а")});
+
+    SECTION("and so is the text of its undo") {
+        f.select(repeated(1000, "а"));
+        f.action();
+        CHECK(f.finish() == Lines{"commit " + std::string(1000, 'f')});
+        f.report(std::string(1000, 'f'));
+        f.action();
+        f.undo_time();
+        CHECK(f.finish() == Lines{"backspace 1000", "commit " + repeated(1000, "а")});
+    }
+    SECTION("also when the next hotkey sends the text of the undo") {
+        f.select(repeated(1000, "а"));
+        f.action();
+        f.report(std::string(1000, 'f'));
+        f.action();
+        f.host.take();
+        // The erasing is requested, its text comes at the next turn of the main loop.
+        f.host.timers.erase(Timer::Undo);
+        f.adapter.timer_expired(Timer::Undo);
+        CHECK(f.adapter.key(f.engine, press(kPause)));
+        CHECK(f.finish() == Lines{"backspace 1000", "commit " + repeated(1000, "а")});
+    }
+}
+
+TEST_CASE("Held selection hotkey acts once") {
+    Fixture f;
+    f.focus();
+    f.select("ghbdtn");
+    CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    CHECK(f.host.take() == Lines{"commit привет"});
+    // Selected again, so that a second action would show.
+    f.select("ghbdtn");
+    f.host.time += 600ms;
+    CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+    f.host.time += 600ms;
+    CHECK(f.adapter.key(f.engine, press(kPause)));
+    f.undo_time();
+    CHECK(f.host.take().empty());
+    SECTION("until its release") {
+        CHECK(f.adapter.key(f.engine, release(kPause)));
+        CHECK_FALSE(f.adapter.key(f.engine, release(kPause)));
+        CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    }
+    SECTION("until Shift is pressed, when the release got lost") {
+        CHECK_FALSE(f.adapter.key(f.engine, press(kShiftL)));
+        CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    }
+    SECTION("until no press came for a second") {
+        f.host.time += 1001ms;
+        CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    }
+    CHECK(f.host.take() == Lines{"commit привет"});
+}
+
+TEST_CASE("Alt hotkey does not open a menu") {
+    Fixture f;
+    f.focus();
+    Lines output{"key ffe3", "release ffe3"};
+    SECTION("with a selection") {
+        f.select("ghbdtn");
+        output.emplace_back("commit GHBDTN");
+    }
+    SECTION("with nothing selected") { f.report("ghbdtn"); }
+    SECTION("refused") {
+        f.adapter.purpose(Purpose::Terminal);
+        output.emplace_back("refuse program");
+    }
+    CHECK(f.action(key_state::kAlt));
+    CHECK(f.host.take() == output);
+}
+
+namespace {
+
+// A field whose selection `ghbdtn` was converted, with the Russian engine active.
+struct Converted : Fixture {
+    explicit Converted(const std::string& client = kShell) {
+        host.attached = true;
+        focus(client);
+        adapter.capabilities(true);
+        report("ghbdtn");
+        select("ghbdtn");
+        action();
+        CHECK(host.take() == Lines{"commit привет", "switch ru"});
+        report("привет");
+        adapter.focus_out();
+        engine = Layout::Ru;
+        focus(client);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("Same hotkey undoes the action") {
+    Converted f;
+    CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+    CHECK(f.adapter.key(f.engine, release(kPause, "", key_state::kShift)));
+    f.undo_time();
+    CHECK(f.host.take().empty());
+    CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+    f.undo_time();
+    CHECK(f.host.take() == Lines{"backspace 6"});
+    f.report("");
+    CHECK(f.host.take() == Lines{"commit ghbdtn", "switch us"});
+}
+
+TEST_CASE("Undo in an XWayland field erases directly") {
+    Converted f(kGtk);
+    f.action();
+    f.undo_time();
+    CHECK(f.finish() == Lines{"delete 6", "commit ghbdtn", "switch us"});
+}
+
+TEST_CASE("Other key ends the undo") {
+    Converted f;
+    SECTION("pressed before the hotkey") {
+        f.tap('x', "x");
+        f.report("приветx");
+        f.action();
+    }
+    SECTION("pressed while the undo waits") {
+        f.action();
+        f.tap('x', "x");
+    }
+    SECTION("another hotkey") { f.action(key_state::kControl); }
+    f.undo_time();
+    CHECK(f.finish().empty());
+}
+
+TEST_CASE("Unsafe fields are refused") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    SECTION("terminal") {
+        f.adapter.purpose(Purpose::Terminal);
+        f.select("ghbdtn");
+    }
+    SECTION("LibreOffice") {
+        f.adapter.set_program(GENERATE("libreoffice-writer", "org.libreoffice.LibreOffice", "Soffice"));
+        f.select("ghbdtn");
+    }
+    SECTION("no report") {}
+    SECTION("only empty text") { f.report(""); }
+    SECTION("nothing reported since the last focus") {
+        f.select("ghbdtn");
+        f.focus();
+    }
+    CHECK(f.action());
+    f.undo_time();
+    CHECK(f.finish() == Lines{"refuse program"});
+}
+
+TEST_CASE("Too long text is refused") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    SECTION("reported text may hold only a part of the selection") {
+        f.select(std::string(4000, 'f'));
+        f.action();
+        CHECK(f.finish() == Lines{"refuse too-long"});
+    }
+    SECTION("reported text holds the whole selection") {
+        f.host.time += 1ms;
+        f.adapter.reported({std::string(4000, 'f'), 2, 1});
+        f.action();
+        CHECK(f.finish() == Lines{"commit а", "switch ru"});
+    }
+    SECTION("reported selection") {
+        f.host.time += 1ms;
+        f.adapter.reported({std::string(4000, 'f'), 3950, 10});
+        f.action();
+        CHECK(f.finish() == Lines{"refuse too-long"});
+    }
+    SECTION("result") {
+        f.select(std::string(1951, 'f'));
+        f.action();
+        CHECK(f.finish() == Lines{"refuse too-long"});
+        SECTION("the selection stays usable") {
+            f.action(key_state::kAlt);
+            CHECK(f.finish() == Lines{"key ffe3", "release ffe3", "commit " + std::string(1951, 'F')});
+        }
+        SECTION("nothing is undone") {
+            f.report(std::string(1951, 'f'));
+            f.action();
+            f.undo_time();
+            CHECK(f.finish().empty());
+        }
+    }
+}
+
+TEST_CASE("No message where Punto does not work") {
+    Fixture f;
+    f.focus();
+    bool consumed = false;
+    SECTION("excluded terminal") {
+        f.adapter.set_program("kitty");
+        f.adapter.configure({}, {.enabled = true, .excluded_programs = {"kitty"}});
+        f.adapter.purpose(Purpose::Terminal);
+    }
+    SECTION("password field") { f.adapter.purpose(Purpose::Password); }
+    SECTION("Punto is off") {
+        f.adapter.configure({}, {.enabled = false, .excluded_programs = {}});
+        f.adapter.purpose(Purpose::Terminal);
+    }
+    SECTION("nothing selected") {
+        f.report("ghbdtn");
+        consumed = true;
+    }
+    CHECK(f.action() == consumed);
+    f.undo_time();
+    CHECK(f.finish().empty());
 }

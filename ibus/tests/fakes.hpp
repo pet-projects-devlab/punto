@@ -45,6 +45,11 @@ public:
         return attached;
     }
     std::string decimal_separator() override { return separator; }
+    void refuse(Refusal reason) override {
+        log.emplace_back(reason == Refusal::Program   ? "refuse program"
+                         : reason == Refusal::TooLong ? "refuse too-long"
+                                                      : "refuse no-answer");
+    }
 
     // The output since the last call.
     Lines take() { return std::exchange(log, {}); }

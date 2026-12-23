@@ -79,6 +79,7 @@ public:
     void stop_switch_limit() override { switch_limit_.stop(); }
     bool switch_engine(Layout layout) override { return switcher_(layout); }
     std::string decimal_separator() override;
+    void refuse(Refusal) override {}
 
 private:
     Timeout& timeout(Timer timer) { return timer == Timer::Commit ? commit_ : undo_; }

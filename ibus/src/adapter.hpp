@@ -23,6 +23,13 @@ struct FieldInfo {
 
 enum class Purpose { Other, Password, Terminal };
 
+// Why a selection hotkey changes nothing.
+enum class Refusal {
+    Program,   // the field does not tell enough to replace its selection safely
+    TooLong,   // the selected or the resulting text
+    NoAnswer,  // the Shell extension did not tell the selection in time
+};
+
 // What the adapter needs from the program around it.
 class Host : public OutputSink {
 public:
@@ -36,6 +43,8 @@ public:
     virtual bool switch_engine(Layout layout) = 0;
     // The one numbers are read with.
     virtual std::string decimal_separator() = 0;
+    // Tells the user why nothing happened.
+    virtual void refuse(Refusal reason) = 0;
 };
 
 // Connects the controller with the events of the two IBus engines: decides what a field is, keeps the facts
