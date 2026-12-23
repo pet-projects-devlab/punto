@@ -438,7 +438,7 @@ def revive():
         if trial:
             time.sleep(27)
         set_layout('punto-us')
-        subprocess.run(['pkill', '-f', 'ibus-engine-punto'], check=True)
+        subprocess.run(['pkill', '-f', 'ibus-engine-punto'], check=False)
         time.sleep(4)
         current = one_word()
         text = app.text()
