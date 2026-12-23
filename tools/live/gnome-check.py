@@ -38,8 +38,9 @@ gnome-check.py [part...]
   exception  the switch for the focused program in the menu
   settings   the preferences window: menu entry, hotkeys, excluded programs; about a minute and a half
   region     a number with the decimal separator of the region ru_RU.UTF-8, which must be installed
+  plain      without Punto: the plain layouts us and ru work; for gnome.sh remove
   bare       only for gnome.sh bare
-Without parts: all except first and bare.
+Without parts: all except first, plain and bare.
 """
 import http.server
 import os
@@ -1160,6 +1161,24 @@ def first():
     set_layout('punto-us')  # the next session starts with it and needs no key for that
 
 
+def plain():
+    """A session after the undo of the setup and the removal of the package."""
+    expect('Without Punto: the input sources', output('gsettings', 'get', 'org.gnome.desktop.input-sources', 'sources'),
+           "[('xkb', 'us'), ('xkb', 'ru')]")
+    punto, size = find_in_shell('Punto')
+    report('Without Punto: not in the panel', size is not None and not punto, '' if size else 'the Shell was not read')
+    app = Editor.__new__(Editor)  # no Punto layout to choose
+    app.start('')
+    for _ in range(2):
+        keyboard.type('f')
+        time.sleep(0.3)
+        keyboard.chord('leftmeta', 'space')
+        time.sleep(0.7)
+    # Either layout may be the first one.
+    expect('Without Punto: the key F in both layouts', sorted(app.text()), ['f', 'а'])
+    app.close()
+
+
 def bare():
     """The extension without the engine and its settings; started by `gnome.sh bare` in a new session."""
     global started
@@ -1215,6 +1234,7 @@ PARTS = {
     'program': program,
     'menu': menu,
     'lock': lock,
+    'plain': plain,
     'bare': bare,
 }
 
@@ -1224,7 +1244,7 @@ def shell_process():
                           text=True).stdout.strip()
 
 
-parts = sys.argv[1:] or [part for part in PARTS if part not in ('first', 'bare')]
+parts = sys.argv[1:] or [part for part in PARTS if part not in ('first', 'plain', 'bare')]
 if unknown := set(parts) - PARTS.keys():
     sys.exit(f'unknown part: {", ".join(unknown)}\n{__doc__}')
 subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method',

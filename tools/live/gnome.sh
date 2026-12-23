@@ -3,12 +3,15 @@
 # focused window there and restart its session.
 #
 # PUNTO_GNOME_SSH is the command that reaches the machine, e.g. "ssh user@vm". Needed there: sudo without
-# password, automatic login, cmake, ninja, g++, libibus-1.0-dev, python3-evdev, xterm for one part, and a user that may write to
-# /dev/uinput.
+# password, automatic login, python3-evdev, xterm for one part, and a user that may write to /dev/uinput; for `install` also
+# cmake, ninja, g++ and libibus-1.0-dev.
 #
 # Usage, from the checkout root:
 #   tools/live/gnome.sh install           build HEAD there, install it to /usr, set both sources, restart the session,
 #                                         enable the extension
+#   tools/live/gnome.sh package FILE.deb  install or update the package punto-gnome as a user does it, with punto-gnome-setup only
+#                                         on the first install, restart the session, check the extension and the versions
+#   tools/live/gnome.sh remove            undo the setup, remove the package, restart the session, check both layouts
 #   tools/live/gnome.sh check [part...]   run checks (default: all); the parts are listed in gnome-check.py
 #   tools/live/gnome.sh bare              a session with the extension, but without the engine and its settings
 #   tools/live/gnome.sh sessions [count]  restart the session `count` times (5) and type a word after each start
@@ -48,6 +51,34 @@ gsettings set org.gnome.desktop.input-sources sources \"[('ibus', 'punto-us'), (
         on_vm "$in_session
 gnome-extensions enable punto@devlab.by; sleep 2
 gnome-extensions info punto@devlab.by | tee /dev/stderr | grep -q 'State: ACTIVE'"
+        ;;
+    package)
+        # Not "a package was removed", which dpkg-query can still know.
+        is_installed='dpkg-query -W -f="\${Status}" punto-gnome 2>/dev/null | grep -q "install ok installed"'
+        first_install=yes
+        if on_vm "$is_installed"; then first_install=no; fi
+        on_vm 'cat >/tmp/punto-gnome.deb' <"${2:?the package file}"
+        on_vm 'sudo apt-get install -y /tmp/punto-gnome.deb'
+        if [ $first_install = yes ]; then
+            on_vm "$in_session
+punto-gnome-setup"
+        fi
+        restart_session
+        on_vm "$in_session"'
+version=$(dpkg-deb -f /tmp/punto-gnome.deb Version)
+info=$(gnome-extensions info punto@devlab.by)
+printf "%s\n" "$info" "package: $(dpkg-query -W -f="\${Version}" punto-gnome), file: $version"
+gsettings get org.gnome.desktop.input-sources sources
+[ "$(dpkg-query -W -f="\${Version}" punto-gnome)" = "$version" ] || { echo "the package has another version" >&2; exit 1; }
+printf "%s\n" "$info" | grep -q "State: ACTIVE" || { echo "the extension is not active" >&2; exit 1; }
+printf "%s\n" "$info" | grep -q "Version: ${version%-*}\$" || { echo "the extension has another version" >&2; exit 1; }'
+        ;;
+    remove)
+        on_vm "$in_session
+punto-gnome-setup --undo"
+        on_vm 'sudo apt-get remove -y punto-gnome'
+        restart_session
+        "$0" check plain
         ;;
     check)
         shift
