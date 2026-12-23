@@ -614,6 +614,6 @@ for part in parts:
     PARTS[part]()
 report('gnome-shell was not restarted', bool(shell) and shell == shell_process())
 errors = [line for line in output('journalctl', '-q', '-o', 'cat', f'--since=@{int(started)}', '_COMM=gnome-shell',
-                                f'_UID={os.getuid()}').splitlines() if 'punto' in line.lower()]
+                                f'_UID={os.getuid()}').splitlines() if 'punto' in line.replace(str(HOME), '').lower()]
 report('no message about the extension in the log', not errors, '\n'.join(errors))
 sys.exit(1 if failures else 0)
