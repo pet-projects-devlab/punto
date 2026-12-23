@@ -56,8 +56,9 @@ class Port {
 public:
     virtual ~Port() = default;
 
-    // Effects. commit() and switch_layout() may call committed() and reset() of the controller before
-    // returning.
+    // Effects. Before returning, commit() may call committed() of the controller and switch_layout() may
+    // call reset(). A reset during commit() counts as one from outside and ends the undo: an adapter whose
+    // host resets the field because of a commit must keep that reset back.
 
     virtual void commit(const FieldId& field, const std::string& text) = 0;
     // Erases `count` characters left of the cursor.

@@ -242,10 +242,16 @@ TEST_CASE("Vanished field gets no text") {
 TEST_CASE("Reset caused by the own layout switch is ignored") {
     Host host;
     host.reset_on_switch = true;
-    convert_typed_word(host);
-    host.expire(Timer::Commit);
-    host.take();
-    host.press_hotkey(Hotkey::ConvertWord);
+    SECTION("typed word") {
+        convert_typed_word(host);
+        host.expire(Timer::Commit);
+        host.take();
+        host.press_hotkey(Hotkey::ConvertWord);
+    }
+    SECTION("undo of a selection") {
+        convert_selection(host);
+        host.press_hotkey(Hotkey::ConvertSelection);
+    }
     host.expire(Timer::Commit);
     CHECK(host.take() == Lines{"erase 6", "layout us", "commit ghbdtn"});
 }
@@ -423,6 +429,11 @@ TEST_CASE("Events that clear the primary selection") {
     }
     SECTION("converted word") {
         host.press_hotkey(Hotkey::ConvertWord);
+    }
+    SECTION("undone conversion") {
+        convert_selection(host);
+        host.primary_text = "ghbdtn";
+        host.press_hotkey(Hotkey::ConvertSelection);
     }
     CHECK(host.primary_text.empty());
 }
