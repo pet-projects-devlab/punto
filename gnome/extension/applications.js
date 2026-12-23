@@ -10,7 +10,8 @@ function programOf({id, snapInstance}) {
 
 function applicationOf(name, applications) {
     const matching = applications.filter(application => sameProgram(programOf(application), name));
-    return matching.find(application => application.visible) ?? matching[0] ?? null;
+    const exact = application => programOf(application).toLowerCase() === name.trim().toLowerCase();
+    return matching.find(exact) ?? matching.find(application => application.visible) ?? matching[0] ?? null;
 }
 
 // One row for each excluded program: its stored name and the installed application, or null.

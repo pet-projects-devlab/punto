@@ -15,6 +15,11 @@ import {texts} from './texts.js';
 
 const EXCLUDED = 'excluded-programs';
 
+// GDK and IBus know the same names.
+function isKey(name) {
+    return ![0, Gdk.KEY_VoidSymbol].includes(Gdk.keyval_from_name(name));
+}
+
 function installedApplications() {
     return Gio.AppInfo.get_all().map(app => ({
         id: app.get_id(),
@@ -137,7 +142,7 @@ class Content {
         row.add_row(add);
         this._refresh[action] = () => {
             const lists = this._lists();
-            const hotkeys = shown(lists[action]);
+            const hotkeys = shown(lists[action], isKey);
             row.subtitle = hotkeys.join(', ') || text.off;
             reset.visible = resetState(action, lists, this._defaults).offered;
             // Only the rows inside change, so the action stays expanded.
@@ -151,7 +156,7 @@ class Content {
     _hotkeyRow(action, hotkey) {
         const row = plainRow(hotkey);
         row.add_suffix(iconButton('user-trash-symbolic', this._texts.remove(hotkey), () =>
-            this._settings.set_strv(action, without(this._settings.get_strv(action), hotkey))));
+            this._settings.set_strv(action, without(this._settings.get_strv(action), hotkey, isKey))));
         return row;
     }
 

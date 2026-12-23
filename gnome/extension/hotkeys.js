@@ -28,7 +28,7 @@ function shownKey(name) {
 }
 
 // The text of an entry; the entry itself when it cannot be read.
-function shownEntry(entry) {
+function shownEntry(entry, isKey) {
     const held = {};
     let name = entry;
     for (let found; (found = /^<([^>]*)>/.exec(name)); name = name.slice(found[0].length)) {
@@ -37,20 +37,20 @@ function shownEntry(entry) {
             return entry;
         held[HELD[modifier]] = true;
     }
-    if (!name || name.startsWith('<'))
+    if (!name || name.startsWith('<') || !isKey(name))
         return entry;
     return [held.ctrl && 'Ctrl', held.alt && 'Alt', held.shift && 'Shift', held.super && 'Super', shownKey(name)]
         .filter(part => part).join('+');
 }
 
-// The hotkeys of a list of entries as texts, each once.
-export function shown(entries) {
-    return [...new Set(entries.filter(entry => entry).map(shownEntry))];
+// The hotkeys of a list of entries as texts, each once. `isKey` tells whether a key has this name.
+export function shown(entries, isKey = () => true) {
+    return [...new Set(entries.filter(entry => entry).map(entry => shownEntry(entry, isKey)))];
 }
 
 // A new list without the entries that are shown as `text`.
-export function without(entries, text) {
-    return entries.filter(entry => shownEntry(entry) !== text);
+export function without(entries, text, isKey = () => true) {
+    return entries.filter(entry => shownEntry(entry, isKey) !== text);
 }
 
 // The first of the actions with a hotkey that looks like one of `entries`, or null.

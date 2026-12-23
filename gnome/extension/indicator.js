@@ -7,7 +7,8 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 const BRIGHT = 255;
 const DIMMED = 110;
 
-// The icon in the panel; its menu has the switch, the switch for the focused program, one line for a hint and the entry for the settings.
+// The icon in the panel; its menu has the switch, the switch for the focused program, one line for a hint and the entry
+// for the settings.
 export const Indicator = GObject.registerClass(
 class PuntoIndicator extends PanelMenu.Button {
     // onToggled(boolean) and onExcluded(boolean) when the user moved the switches, onSettings() for the settings.

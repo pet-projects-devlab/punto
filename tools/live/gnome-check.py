@@ -953,6 +953,8 @@ def record_hotkey(window, action, *hotkey):
 
 def settings():
     keys = ('enabled', 'convert-word', 'convert-selection', 'invert-case', 'transliterate', 'excluded-programs')
+    # A window left by an earlier run would only come to the front.
+    subprocess.run(['pkill', '-f', 'org.gnome.Shell.Extensions'], check=False)
     try:
         settings_window()
     finally:
