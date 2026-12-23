@@ -1,7 +1,9 @@
 // The link with the engine program and a private ibus-daemon.
+import GLib from 'gi://GLib';
 import IBus from 'gi://IBus';
 
 import {EngineLink} from '../extension/link.js';
+import {PrimaryReader} from '../extension/primary.js';
 import {equal, sleep, test, until} from './harness.js';
 
 const PAUSE = 119;  // evdev code
@@ -21,10 +23,10 @@ class Field {
         this._report();
     }
 
-    press(keyval, code) {
-        if (!this._context.process_key_event(keyval, code, 0))
+    press(keyval, code, state = 0) {
+        if (!this._context.process_key_event(keyval, code, state))
             this._handle(keyval);
-        this._context.process_key_event(keyval, code, IBus.ModifierType.RELEASE_MASK);
+        this._context.process_key_event(keyval, code, state | IBus.ModifierType.RELEASE_MASK);
     }
 
     type(word) {
@@ -53,11 +55,18 @@ test('Real engine and extension work together', async () => {
     equal(bus.is_connected(), true, 'connected to ibus-daemon');
     const requests = [];
     let running = false;
+    let primary = '';
     const link = new EngineLink({
         onSwitch: engine => requests.push(engine),
         onRunning: isRunning => {
             running = isRunning;
         },
+        onRead: request => reader.asked(request),
+    });
+    const reader = new PrimaryReader({
+        read: done => done(primary),
+        mayRead: () => true,
+        answer: (...facts) => link.answer(...facts),
     });
     link.setProgram('org.gnome.TextEditor');
     const field = new Field(bus);
@@ -75,5 +84,15 @@ test('Real engine and extension work together', async () => {
     await until(() => requests.length === 2, 1000);
     equal(requests, ['punto-ru', 'punto-us'], 'requests');
     equal(await until(() => field.text === 'ghbdtn', 1000), true, `word restored (${field.text})`);
+    equal(bus.set_global_engine(requests[1]), true, 'requested engine active');
+
+    // The field does not report its selection, so the text goes to the end, as it is replaced by the application.
+    field.type(' ');
+    primary = 'vbh';
+    reader.changed(GLib.get_monotonic_time());
+    field.press(IBus.KEY_Pause, PAUSE, IBus.ModifierType.SHIFT_MASK);
+    equal(await until(() => field.text === 'ghbdtn мир', 1000), true, `selection converted (${field.text})`);
+    equal(await until(() => requests.length === 3, 1000), true, 'switch after the selection');
+    reader.destroy();
     link.destroy();
 });

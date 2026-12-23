@@ -2,6 +2,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {EngineLink} from '../extension/link.js';
+import {PrimaryReader} from '../extension/primary.js';
 import {equal, sleep, test, until} from './harness.js';
 
 const NAME = 'org.punto.IBus';
@@ -12,7 +13,8 @@ const DESCRIPTION = `<node><interface name="${INTERFACE}">
   <method name="Attach"/>
   <method name="Detach"/>
   <method name="SetProgram"><arg type="s" direction="in"/></method>
-  <method name="SetPrimarySelection"><arg type="s" direction="in"/></method>
+  <method name="SetPrimarySelection"><arg type="u" direction="in"/><arg type="x" direction="in"/>
+    <arg type="b" direction="in"/><arg type="s" direction="in"/></method>
 </interface></node>`;
 
 // A program with its own connection to the bus. As the engine it notes the calls it gets as text.
@@ -49,7 +51,19 @@ class Service {
     }
 
     ask(engine, receiver = this.caller) {
-        this._connection.emit_signal(receiver, PATH, INTERFACE, 'SwitchEngine', new GLib.Variant('(s)', [engine]));
+        this._emit(receiver, 'SwitchEngine', '(s)', engine);
+    }
+
+    askForSelection(request, receiver = this.caller) {
+        this._emit(receiver, 'ReadPrimarySelection', '(u)', request);
+    }
+
+    refuseAction(reason, receiver = this.caller) {
+        this._emit(receiver, 'Refused', '(s)', reason);
+    }
+
+    _emit(receiver, signal, type, value) {
+        this._connection.emit_signal(receiver, PATH, INTERFACE, signal, new GLib.Variant(type, [value]));
     }
 
     close() {
@@ -66,10 +80,26 @@ class Service {
 // Runs `body` with a link and services that are gone afterwards.
 async function linked(body) {
     const services = [];
-    const seen = {switches: [], running: []};
+    const seen = {switches: [], running: [], refusals: [], reads: 0};
     const link = new EngineLink({
         onSwitch: engine => seen.switches.push(engine),
         onRunning: running => seen.running.push(running),
+        onRead: request => seen.reader.asked(request),
+        onRefused: reason => seen.refusals.push(reason),
+    });
+    // The primary selection of the Shell; a test sets its text, or `delayed` to finish the reads itself.
+    seen.primary = '';
+    seen.source = 'punto-us';
+    seen.reader = new PrimaryReader({
+        read: done => {
+            seen.reads++;
+            if (seen.delayed)
+                seen.delayed.push(done);
+            else
+                done(seen.primary);
+        },
+        mayRead: () => seen.source.startsWith('punto-'),
+        answer: (...facts) => link.answer(...facts),
     });
     try {
         await body(link, seen, () => {
@@ -154,14 +184,109 @@ test('Unchanged program is not sent again', () => linked(async (link, _seen, ser
     await engine.got('Attach', 'SetProgram firefox', 'SetProgram ');
 }));
 
-test('Engine gets only the program', () => linked(async (link, _seen, service) => {
+test('Engine gets only the program', () => linked(async (link, seen, service) => {
     link.setProgram('firefox');
     const engine = service().start();
     await engine.got('Attach', 'SetProgram firefox');
     link.setProgram('gimp');
+    seen.reader.changed(1000);
     link.setProgram('org.gnome.TextEditor');
+    seen.reader.changed(2000);
     link.destroy();
     await engine.got('Attach', 'SetProgram firefox', 'SetProgram gimp', 'SetProgram org.gnome.TextEditor', 'Detach');
+    equal(seen.reads, 0, 'reads');
+}));
+
+test('Foreign request for the selection is ignored', () => linked(async (_link, seen, service) => {
+    const engine = service().start();
+    await engine.got('Attach');
+    service().askForSelection(1, engine.caller);
+    service().refuseAction('program', engine.caller);
+    service().askForSelection(2, null);
+    await engine.got('Attach');
+    equal(seen.reads, 0, 'reads');
+    equal(seen.refusals, [], 'refusals');
+    // The same signals of the engine itself.
+    engine.askForSelection(3);
+    engine.refuseAction('program');
+    await engine.got('Attach', 'SetPrimarySelection 3 0 false ');
+    equal(seen.refusals, ['program'], 'refusals');
+}));
+
+test('Request is answered once', () => linked(async (_link, seen, service) => {
+    const engine = service().start();
+    await engine.got('Attach');
+    seen.primary = 'привет';
+    seen.reader.changed(5000);
+    engine.askForSelection(7);
+    await engine.got('Attach', 'SetPrimarySelection 7 5000 false привет');
+    equal(seen.reads, 1, 'reads');
+
+    // It changes while it is read: the time is that of the text or earlier, never later.
+    seen.delayed = [];
+    engine.askForSelection(8);
+    await until(() => seen.delayed.length === 1);
+    seen.reader.changed(6000);
+    engine.askForSelection(9);
+    await until(() => seen.delayed.length === 2);
+    seen.delayed[1]('new');
+    seen.delayed[0](null);
+    await engine.got('Attach', 'SetPrimarySelection 7 5000 false привет', 'SetPrimarySelection 9 6000 false new',
+        'SetPrimarySelection 8 5000 false ');
+}));
+
+test('Long selection is not sent', () => linked(async (_link, seen, service) => {
+    const engine = service().start();
+    await engine.got('Attach');
+    seen.reader.changed(5000);
+    seen.primary = 'ж'.repeat(1950);
+    engine.askForSelection(1);
+    await engine.got('Attach', `SetPrimarySelection 1 5000 false ${seen.primary}`);
+    seen.primary = 'ж'.repeat(1951);
+    engine.askForSelection(2);
+    await until(() => engine.calls.length === 3, 1000);
+    equal(engine.calls[2], 'SetPrimarySelection 2 5000 true ', 'answer');
+}));
+
+test('Selection is not read with another source', () => linked(async (_link, seen, service) => {
+    const engine = service().start();
+    await engine.got('Attach');
+    seen.source = 'us';
+    seen.primary = 'ghbdtn';
+    seen.reader.changed(5000);
+    engine.askForSelection(1);
+    await engine.got('Attach', 'SetPrimarySelection 1 0 false ');
+    equal(seen.reads, 0, 'reads');
+}));
+
+test('No answer after the end', () => linked(async (link, seen, service) => {
+    const engine = service().start();
+    await engine.got('Attach');
+    seen.delayed = [];
+    engine.askForSelection(1);
+    await until(() => seen.delayed.length === 1);
+    // Another engine did not ask.
+    engine.stop();
+    await until(() => seen.running.at(-1) === false);
+    const next = service().start();
+    await next.got('Attach');
+    seen.delayed[0]('ghbdtn');
+    await next.got('Attach');
+
+    next.askForSelection(1);
+    next.askForSelection(2);
+    await until(() => seen.delayed.length === 3);
+    // These arrive after the end.
+    next.askForSelection(3);
+    next.refuseAction('program');
+    seen.reader.destroy();
+    seen.delayed[1]('ghbdtn');
+    link.destroy();
+    seen.delayed[2]('ghbdtn');
+    link.answer(1, 0, false, 'ghbdtn');
+    await next.got('Attach', 'Detach');
+    equal(seen.delayed.length, 3, 'reads');
+    equal(seen.refusals, [], 'refusals');
 }));
 
 test('Disabled link ends', () => linked(async (link, seen, service) => {
