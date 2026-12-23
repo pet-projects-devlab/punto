@@ -2,6 +2,7 @@ find_package(Catch2 3 REQUIRED)
 include(Catch)
 
 add_executable(punto_core_tests
+    controller_test.cpp
     layout_conversion_test.cpp
     guess_source_test.cpp
     last_word_test.cpp

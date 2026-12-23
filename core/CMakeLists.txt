@@ -1,4 +1,5 @@
 add_library(punto_core STATIC
+    src/controller.cpp
     src/last_word.cpp
     src/layout.cpp
     src/number_words.cpp
