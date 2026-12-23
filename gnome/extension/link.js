@@ -8,12 +8,20 @@ const NOT_ATTACHED = 'org.punto.IBus1.Error.NotAttached';
 
 // The connection to the engine program, whenever it is on the session bus. Never starts it.
 export class EngineLink {
-    // onSwitch(engineName) on a request of the engine; onRunning(boolean) at the start and on each change.
-    constructor({onSwitch, onRunning}) {
-        this._onSwitch = onSwitch;
+    // onRunning(boolean) at the start and on each change. On signals of the engine: onSwitch(engineName),
+    // onRead(request) when it wants the primary selection, see answer(), and onRefused(reason).
+    constructor({onSwitch, onRunning, onRead, onRefused}) {
         this._onRunning = onRunning;
+        this._signals = {
+            SwitchEngine: onSwitch,
+            ReadPrimarySelection: request => {
+                this._engine.asked.add(request);
+                onRead?.(request);
+            },
+            Refused: reason => onRefused?.(reason),
+        };
         this._program = '';
-        // {connection, name, subscription, attached, program, logged} of the program that has the bus name
+        // {connection, name, subscription, attached, program, asked, logged} of the program that has the bus name
         this._engine = null;
         this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, NAME, Gio.BusNameWatcherFlags.NONE,
             (connection, _name, owner) => this._appeared(connection, owner), () => this._vanished());
@@ -22,6 +30,20 @@ export class EngineLink {
     setProgram(name) {
         this._program = name;
         this._sendProgram();
+    }
+
+    // The answer to a request for the primary selection: `changed` in microseconds of the monotonic clock. Goes
+    // only to the engine that asked, and once.
+    async answer(request, changed, tooLong, text) {
+        const engine = this._engine;
+        if (!engine?.asked.delete(request))
+            return;
+        try {
+            await this._call(engine, 'SetPrimarySelection',
+                new GLib.Variant('(uxbs)', [request, changed, tooLong, text]));
+        } catch (error) {
+            this._failed(engine, error);
+        }
     }
 
     destroy() {
@@ -38,10 +60,12 @@ export class EngineLink {
 
     _appeared(connection, name) {
         this._forget();
-        const engine = {connection, name, attached: false, program: '', logged: false};
-        engine.subscription = connection.signal_subscribe(name, INTERFACE, 'SwitchEngine', PATH, null,
-            Gio.DBusSignalFlags.NONE, (_connection, _sender, _path, _interface, _signal, args) => {
-                this._onSwitch(args.deepUnpack()[0]);
+        const engine = {connection, name, attached: false, program: '', asked: new Set(), logged: false};
+        engine.subscription = connection.signal_subscribe(name, INTERFACE, null, PATH, null,
+            Gio.DBusSignalFlags.NONE, (_connection, _sender, _path, _interface, signal, args) => {
+                // A signal may still be on its way after the end.
+                if (engine === this._engine)
+                    this._signals[signal]?.(args.deepUnpack()[0]);
             });
         this._engine = engine;
         this._onRunning(true);
