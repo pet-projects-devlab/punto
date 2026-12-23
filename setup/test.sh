@@ -246,6 +246,10 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     still "$home" "$first"; is "$(backups)" ''
     check "Second run changes nothing"
 
+    # The packages are there now: from here on most runs skip the package manager, which takes most of the time.
+    mkdir -p /opt/quick; printf '#!/bin/sh\nexit 0\n' >/opt/quick/sudo; chmod 755 /opt/quick/sudo
+    local quick=PATH=/opt/quick:/usr/bin:/bin
+
     # --- a setting that was changed is found and put back, the old file is in the backup
     local change file
     for change in 'fcitx5/config:s/Super+space/Alt+space/' 'fcitx5/config:s/^EnumerateGroupForwardKeys=$/[Hotkey\/EnumerateGroupForwardKeys]\n0=Super+space/' \
@@ -258,9 +262,9 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
         ln -sfn "$home/.config/systemd/user/fcitx5-layout-osd.service" "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
         file=$home/.config/${change%%:*}
         sed -i "${change#*:}" "$file"; cp -a "$file" /tmp/changed
-        run; exits 0
+        run "$quick"; exits 0
         want cmp /tmp/changed "$(backups)/.config/${change%%:*}"
-        run; exits 0; says "already"
+        run "$quick"; exits 0; says "already"
         [[ $(backups | wc -l) -eq 1 ]] || problem "$change: $(backups | wc -l) backup folders"
         rm -rf "$home"
     done
