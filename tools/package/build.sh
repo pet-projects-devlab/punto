@@ -2,7 +2,8 @@
 # Build and check the packages of Punto in podman containers: fcitx5-punto (the Fcitx5 addon) and punto (the
 # tray program) for a distribution, or punto-gnome (everything for GNOME) for Ubuntu.
 #
-# Usage: tools/package/build.sh <ubuntu|fedora|opensuse|arch|ubuntu-gnome|all>
+# Usage: tools/package/build.sh <ubuntu|ubuntu-26.04|fedora|opensuse|arch|ubuntu-gnome|all>
+# ubuntu and ubuntu-gnome are Ubuntu 24.04.
 #
 # Runs on a Linux host with git and podman, from a git checkout. The packages are built from HEAD
 # (uncommitted changes are not packaged) in one run and checked in clean containers of the same
@@ -11,7 +12,7 @@
 # "FAIL: <scenario>"; any failed step or check makes the script exit non-zero.
 set -euo pipefail
 
-readonly TARGETS=(ubuntu fedora opensuse arch ubuntu-gnome)
+readonly TARGETS=(ubuntu ubuntu-26.04 fedora opensuse arch ubuntu-gnome)
 # The KDE recipes and the source tarball have the name of the addon package.
 readonly PKGNAME=fcitx5-punto
 readonly TRAY_PKGNAME=punto
@@ -32,7 +33,7 @@ usage() {
 
 [[ $# -eq 1 ]] || usage
 case "$1" in
-    ubuntu | fedora | opensuse | arch | ubuntu-gnome) selected=("$1") ;;
+    ubuntu | ubuntu-26.04 | fedora | opensuse | arch | ubuntu-gnome) selected=("$1") ;;
     all) selected=("${TARGETS[@]}") ;;
     *) usage ;;
 esac
@@ -50,7 +51,7 @@ pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; }
 
 # Checks shared by the rpm targets, run in the build container after rpmbuild: the spec's %changelog
-# must name the project version, like debian/changelog for the ubuntu target. Both packages have it.
+# must name the project version, like debian/changelog for the Ubuntu targets. Both packages have it.
 readonly RPM_CHANGELOG_CHECK='
                 changelog=$(rpm -qp --changelog /work/out/'"$PKGNAME"'-*.rpm | head -1)
                 if [[ $changelog != *" - $V-1" ]]; then
@@ -63,6 +64,7 @@ readonly RPM_CHANGELOG_CHECK='
 #   image         container image of the distribution
 #   build_script  runs as root in the build container: /work holds the tarball, V is the version, SRC
 #                 the unpacked source tree; ends with `collect <directory of the package files>`
+#   revision      the packaging revision after the project version; a distribution may add ".<suffix>" to it
 #   package_globs  package file name patterns, one for each package; the addon first
 #   build_scenario  the scenario of the finished build
 #   required_tests  tests of the build that must have passed
@@ -82,6 +84,7 @@ readonly RPM_CHANGELOG_CHECK='
 # install_dbus_run  installs dbus-run-session, a tool of the checks
 # ---------------------------------------------------------------------------------------------
 configure_target() {
+    revision=1
     case "$1" in
         arch)
             image=docker.io/manjarolinux/base:latest
@@ -107,13 +110,22 @@ configure_target() {
             pkg_version='pacman -Q "$1" | awk "{print \$2}" | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
             license_path='echo "/usr/share/licenses/$1/LICENSE"'
             ;;
-        ubuntu | ubuntu-gnome)
-            image=docker.io/library/ubuntu:24.04
-            local recipe=debian
-            package_globs=("${PKGNAME}_$version-*_amd64.deb" "${TRAY_PKGNAME}_$version-*_amd64.deb")
+        ubuntu | ubuntu-26.04 | ubuntu-gnome)
+            local release=24.04 recipe=debian set_revision=""
+            if [[ $1 == ubuntu-26.04 ]]; then release=26.04; fi
+            image=docker.io/library/ubuntu:$release
             if [[ $1 == ubuntu-gnome ]]; then
                 recipe=debian-gnome
-                package_globs=("${GNOME_PKGNAME}_$version-*_amd64.deb")
+                package_globs=("${GNOME_PKGNAME}_$version-${revision}_amd64.deb")
+            else
+                # The files of all Ubuntu releases are published on one page, so their names must differ. "+" and
+                # not "~": GitHub replaces "~" in file names.
+                revision=1+ubuntu$release
+                package_globs=("${PKGNAME}_$version-${revision}_amd64.deb" "${TRAY_PKGNAME}_$version-${revision}_amd64.deb")
+                # The recipe has one changelog; the container knows its release.
+                set_revision='
+                . /etc/os-release
+                sed -i "1s/-1) [a-z]*;/-1+ubuntu$VERSION_ID) $VERSION_CODENAME;/" debian/changelog'
             fi
             build_script='
                 export DEBIAN_FRONTEND=noninteractive
@@ -127,6 +139,7 @@ configure_target() {
                     echo "debian/changelog has $changelog_version, the project version is $V-1" >&2
                     exit 1
                 fi
+                '"$set_revision"'
                 apt-get build-dep -y ./
                 dpkg-buildpackage -us -uc -b
                 collect ..'
@@ -297,10 +310,10 @@ libraries_resolve() {
 check_version() {
     local got_version got_release
     read -r got_version got_release < <(eval "$PKG_VERSION")
-    if [[ $got_version == "$V" && $got_release =~ ^1(\.|$) ]]; then
+    if [[ $got_version == "$V" && $got_release. == "$REVISION".* ]]; then
         pass "$2 ($got_version-$got_release)"
     else
-        fail "$2 (got '$got_version-$got_release', expected $V-1)"
+        fail "$2 (got '$got_version-$got_release', expected $V-$REVISION)"
     fi
 }
 
@@ -464,7 +477,7 @@ tray_session() {
 # The package punto with fcitx5-punto. Only required dependencies are installed: a recommended package
 # could hide a missing dependency.
 tray_checks() {
-    local tool_before=no missing="" f
+    local tool_before=no missing="" f tie="$V-$REVISION"
 
     set -- "${package_files[1]}"
     if eval "$INSTALL_REQUIRED" > /tmp/alone.log 2>&1; then
@@ -472,9 +485,9 @@ tray_checks() {
     elif is_installed "$TRAY_PKGNAME"; then
         cat /tmp/alone.log
         fail "Tray package needs the addon of the same version (it is installed in spite of the error)"
-    elif ! grep -E "$PKGNAME(\(x86-64\))? ?\(?= ?${V//./\\.}-1" /tmp/alone.log; then
+    elif ! grep -E "$PKGNAME(\(x86-64\))? ?\(?= ?$(sed "s/[.+]/\\\\&/g" <<< "$tie")" /tmp/alone.log; then
         cat /tmp/alone.log
-        fail "Tray package needs the addon of the same version (the output does not name $PKGNAME = $V-1)"
+        fail "Tray package needs the addon of the same version (the output does not name $PKGNAME = $tie)"
     else
         pass "Tray package needs the addon of the same version"
     fi
@@ -723,7 +736,7 @@ gnome_checks() {
 run_checks() {
     echo "==> $target: $1 in a fresh $image container"
     podman run --rm -v "$work:/work:Z" \
-        -e V="$version" -e PKGNAME="$PKGNAME" -e TRAY_PKGNAME="$TRAY_PKGNAME" -e TRAY_FILES="$TRAY_FILES" \
+        -e V="$version" -e REVISION="$revision" -e PKGNAME="$PKGNAME" -e TRAY_PKGNAME="$TRAY_PKGNAME" -e TRAY_FILES="$TRAY_FILES" \
         -e GNOME_PKGNAME="$GNOME_PKGNAME" -e PACKAGE_GLOBS="${package_globs[*]}" -e PREPARE="$prepare" \
         -e INSTALL_FILES="$install_files" -e INSTALL_REQUIRED="$install_required" \
         -e INSTALL_DBUS_RUN="$install_dbus_run" -e REMOVE_PKG="$2" -e IS_INSTALLED="$is_installed" \

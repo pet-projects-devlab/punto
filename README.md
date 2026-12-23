@@ -38,8 +38,10 @@ Download the two packages for your distribution from [Releases](https://github.c
 and install them in one command from the folder that holds them:
 
 ```bash
-# Ubuntu / Debian
-sudo apt install ./fcitx5-punto_0.4.0-1_amd64.deb ./punto_0.4.0-1_amd64.deb
+# Ubuntu 24.04
+sudo apt install ./fcitx5-punto_0.4.0-1+ubuntu24.04_amd64.deb ./punto_0.4.0-1+ubuntu24.04_amd64.deb
+# Ubuntu 26.04
+sudo apt install ./fcitx5-punto_0.4.0-1+ubuntu26.04_amd64.deb ./punto_0.4.0-1+ubuntu26.04_amd64.deb
 # Fedora
 sudo dnf install ./fcitx5-punto-0.4.0-1.fc45.x86_64.rpm ./punto-0.4.0-1.fc45.x86_64.rpm
 # openSUSE
@@ -47,6 +49,8 @@ sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.0-1.x86_64.rpm ./pun
 # Arch / Manjaro
 sudo pacman -U ./fcitx5-punto-0.4.0-1-x86_64.pkg.tar.zst ./punto-0.4.0-1-x86_64.pkg.tar.zst
 ```
+
+On Ubuntu take the files with your release in the name (`lsb_release -rs` prints it): those for the other release do not install.
 
 Then restart Fcitx5 (`fcitx5 -r`) or log out and in. Fcitx5 must have both the US and Russian keyboard layouts
 in one input method group.
@@ -104,8 +108,8 @@ The GNOME parts are off by default: `-DPUNTO_IBUS=ON` builds the IBus engine (IB
 tests), `-DPUNTO_GNOME=ON` installs the extension and the setup command (`gjs` for the tests). `-DPUNTO_FCITX5=OFF` leaves the
 Fcitx5 addon out.
 
-`tools/package/build.sh <ubuntu|fedora|opensuse|arch|ubuntu-gnome|all>` builds the packages in podman containers;
-`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages.
+`tools/package/build.sh <ubuntu|ubuntu-26.04|fedora|opensuse|arch|ubuntu-gnome|all>` builds the packages in podman containers;
+`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages. `ubuntu` and `ubuntu-gnome` are for Ubuntu 24.04.
 
 ## License
 
