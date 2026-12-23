@@ -36,6 +36,7 @@ gnome-check.py [part...]
   selection-focus
              a selection in a file opened just now, and one that ended after another window had the focus
   exception  the switch for the focused program in the menu
+  settings   the preferences window: menu entry, hotkeys, excluded programs; about a minute and a half
   region     a number with the decimal separator of the region ru_RU.UTF-8, which must be installed
   bare       only for gnome.sh bare
 Without parts: all except first and bare.
@@ -58,6 +59,7 @@ WORDS = 10
 WORD, CONVERTED = 'ghbdtn', 'привет'
 EXTENSION = 'punto@devlab.by'
 failures = 0
+preferences_processes = set()
 
 
 class Keyboard:
@@ -831,6 +833,220 @@ def exception():
     subprocess.run(['gsettings', 'reset', *key], check=True)
 
 
+def setting(key, *value):
+    """The value of a key of Punto; with `value` it is set first."""
+    if value:
+        subprocess.run(['gsettings', 'set', 'org.punto.ibus', key, *value], check=True)
+    return output('gsettings', 'get', 'org.punto.ibus', key)
+
+
+def wait_for(condition, limit=4):
+    """The first result of `condition` that is true, or the last one."""
+    end = time.time() + limit
+    while not (result := condition()) and time.time() < end:
+        time.sleep(0.1)
+    return result
+
+
+class Preferences:
+    """The preferences window, driven by the accessible names of its elements."""
+
+    def window(self):
+        Atspi, _ = accessible('')
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            application = desktop.get_child_at_index(i)
+            if application is None or application.get_name() == 'gnome-shell':
+                continue
+            for j in range(application.get_child_count()):
+                window = application.get_child_at_index(j)
+                if window is not None and window.get_name() == 'Punto':
+                    preferences_processes.add(application.get_process_id())
+                    return window
+        return None
+
+    def active(self):
+        Atspi, _ = accessible('')
+        window = self.window()
+        return window is not None and window.get_state_set().contains(Atspi.StateType.ACTIVE)
+
+    def open(self):
+        subprocess.run(['gnome-extensions', 'prefs', EXTENSION], check=False, capture_output=True)
+        wait_for(self.active)
+        time.sleep(0.5)
+
+    def close(self):
+        # Esc would only close a dialog.
+        if self.active():
+            keyboard.chord('leftalt', 'f4')
+            wait_for(lambda: not self.window())
+
+    def nodes(self, root=None):
+        """All elements on the screen inside `root`."""
+        Atspi, _ = accessible('')
+        root = root or self.window()
+
+        def walk(node):
+            if node is None or not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                return
+            yield node
+            for i in range(node.get_child_count()):
+                yield from walk(node.get_child_at_index(i))
+
+        return list(walk(root)) if root else []
+
+    def find(self, name, inside=None, usable=False):
+        """The first element with this name; with `usable` one that has an action."""
+        for node in self.nodes(self.find(inside) if inside else None):
+            if node.get_name() == name and (not usable or node.get_n_actions()):
+                return node
+        return None
+
+    def shows(self, text):
+        return any(text in (node.get_name(), node.get_description()) for node in self.nodes())
+
+    def press(self, name, inside=None):
+        node = wait_for(lambda: self.find(name, inside, usable=True))
+        if node is None:
+            report(f'Settings: {name!r} can be pressed', False)
+            return
+        node.do_action(0)
+        time.sleep(0.5)
+
+    def switched_on(self, name):
+        Atspi, _ = accessible('')
+        return any(node.get_role() in (Atspi.Role.SWITCH, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.CHECK_BOX)
+                   and node.get_state_set().contains(Atspi.StateType.CHECKED) for node in self.nodes(self.find(name)))
+
+
+def record_hotkey(window, action, *hotkey):
+    """Opens the dialog of the action and presses a hotkey in it."""
+    window.press('Add hotkey', inside=action)
+    keyboard.chord(*hotkey)
+    time.sleep(0.4)
+
+
+def settings():
+    keys = ('enabled', 'convert-word', 'convert-selection', 'invert-case', 'transliterate', 'excluded-programs')
+    try:
+        settings_window()
+    finally:
+        for key in keys:
+            subprocess.run(['gsettings', 'reset', 'org.punto.ibus', key], check=True)
+
+
+def settings_window():
+    window, pointer = Preferences(), Pointer()
+    set_layout('punto-us')
+    pointer.click('Punto')
+    if not find_in_shell('Settings')[0]:
+        report('Settings: the entry in the menu', False)
+        keyboard.chord('esc')
+    else:
+        pointer.click('Settings')
+    report('Settings: the menu opens the window and it has the focus', bool(wait_for(window.active, 8)))
+    if not window.window():
+        window.open()
+    if not window.window():
+        report('Settings: the window exists', False)
+        return
+
+    window.press('Enabled')
+    expect('Settings: switched off in the window', setting('enabled'), 'false')
+    setting('enabled', 'true')
+    setting('excluded-programs', "['firefox']")
+    report('Settings: a change made elsewhere shows at once',
+           bool(wait_for(lambda: window.switched_on('Enabled') and window.find('Firefox'))))
+    setting('excluded-programs', '[]')
+
+    word, selected, inverted = 'Convert last word', 'Convert selection', 'Change case of selection'
+    for action in (word, selected):
+        window.press(action)
+    record_hotkey(window, word, 'leftshift', 'pause')
+    report('Settings: a used hotkey is refused and the dialog stays open',
+           window.shows('Already used: Convert selection') and setting('convert-word') == "['Pause']")
+    setting('transliterate', "['F8']")
+    keyboard.chord('f8')
+    time.sleep(0.4)
+    report('Settings: a hotkey stored elsewhere while the dialog is open is refused',
+           window.shows('Already used: Transliterate selection'))
+    keyboard.chord('f9')
+    time.sleep(0.4)
+    report('Settings: F9 is stored and the dialog closed',
+           setting('convert-word') == "['Pause', 'F9']" and not window.shows('Press the hotkey'), setting('convert-word'))
+    record_hotkey(window, selected, 'leftctrl', 'leftshift', 'k')
+    expect('Settings: a letter is stored for both layouts', setting('convert-selection'),
+           "['<Shift>Pause', '<Control><Shift>k', '<Control><Shift>Cyrillic_el', '<Control><Shift>Cyrillic_EL']")
+    window.press('Add hotkey', inside=selected)
+    keyboard.chord('esc')
+    time.sleep(0.4)
+    report('Settings: Esc closes the dialog, not the window', window.active() and not window.shows('Press the hotkey'))
+
+    setting('invert-case', "['F9']")
+    time.sleep(0.4)
+    window.press('Reset to default', inside=inverted)
+    report('Settings: the reset button restores the default and goes away',
+           setting('invert-case') == "['<Alt>Pause']" and window.shows('Alt+Pause')
+           and not window.find('Reset to default', inside=inverted), setting('invert-case'))
+    window.close()
+
+    app = Editor()
+    keyboard.type(WORD)
+    time.sleep(0.3)
+    keyboard.chord('f9')
+    time.sleep(0.6)
+    expect('Settings: the recorded hotkey works at once', app.text(), CONVERTED)
+    app.close()
+    letter_hotkey()
+    excluded_program(window)
+
+
+def letter_hotkey():
+    app = Editor()
+    right, details = 0, []
+    for source, expected in (('punto-us', CONVERTED), ('punto-ru', WORD)):
+        for caps_lock in (False, True):
+            set_layout(source)
+            keyboard.type(WORD)
+            select_word()
+            if caps_lock:
+                keyboard.chord('capslock')
+            keyboard.chord('leftctrl', 'leftshift', 'k')
+            time.sleep(0.6)
+            if caps_lock:
+                keyboard.chord('capslock')
+            text = app.peek()
+            right += text == expected
+            details.append((source, caps_lock, text))
+            keyboard.chord('leftctrl', 'a')
+            keyboard.chord('backspace')
+            time.sleep(0.2)
+    report(f'Settings: Ctrl+Shift+K in both layouts, without and with Caps Lock: {right} of 4', right == 4, repr(details))
+    app.close()
+
+
+def excluded_program(window):
+    # Opened again: the process of the first window may still run.
+    window.open()
+    window.press('Add program')
+    window.press('Text Editor')
+    expect('Settings: the chosen program is stored', setting('excluded-programs'), "['org.gnome.TextEditor']")
+    names = [node.get_name() for node in window.nodes()]
+    report('Settings: each program and action has one row after the window was opened again',
+           names.count('Remove Text Editor') == 1 and names.count('Enabled') <= 2, repr(names))
+    for expected in (WORD, CONVERTED):
+        app = Editor()
+        one_word()
+        expect(f'Settings: the word in a program {"excluded" if expected == WORD else "deleted"} in the window',
+               app.text(), expected)
+        app.close()
+        if expected == WORD:
+            window.open()
+            window.press('Remove Text Editor')
+            expect('Settings: the program is deleted', setting('excluded-programs'), '@as []')
+    window.close()
+
+
 def region():
     key = ('org.gnome.system.locale', 'region')
     before = output('gsettings', 'get', *key)
@@ -919,6 +1135,13 @@ def bare():
     time.sleep(0.3)
     expect('Without the engine: typing', app.text(), WORD)
     app.close()
+    window = Preferences()
+    window.open()
+    report('Without the settings: the window shows only the hint',
+           window.shows('The Punto settings are not installed') and not window.find('Enabled')
+           and not window.find('Hotkeys'), repr([node.get_name() for node in window.nodes()]))
+    subprocess.run(['shot', '/tmp/bare.png'], check=False)
+    window.close()
 
 
 APPS = {
@@ -947,6 +1170,7 @@ PARTS = {
     'selection-click': selection_click,
     'selection-focus': selection_focus,
     'exception': exception,
+    'settings': settings,
     'region': region,
     'switch': switch_window,
     'password': password,
@@ -980,4 +1204,8 @@ report('gnome-shell was not restarted', bool(shell) and shell == shell_process()
 errors = [line for line in output('journalctl', '-q', '-o', 'cat', f'--since=@{int(started)}', '_COMM=gnome-shell',
                                 f'_UID={os.getuid()}').splitlines() if 'punto' in line.replace(str(HOME), '').lower()]
 report('no message about the extension in the log', not errors, '\n'.join(errors))
+if preferences_processes:
+    errors = output('journalctl', '-q', '-o', 'cat', f'--since=@{int(started)}',
+                    *(f'_PID={process}' for process in preferences_processes))
+    report('no message of the preferences in the log', not errors, errors)
 sys.exit(1 if failures else 0)
