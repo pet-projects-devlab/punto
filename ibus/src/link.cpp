@@ -126,7 +126,8 @@ void Link::on_call(GDBusConnection*, const gchar* sender, const gchar*, const gc
             gboolean too_long = FALSE;
             const gchar* text = nullptr;
             g_variant_get(arguments, "(uxb&s)", &request, &changed, &too_long, &text);
-            // The clock of GLib is the monotonic one, as steady_clock. A time from the future is none.
+            // The clock of GLib is the monotonic one, as steady_clock. A time from the future
+            // counts as now.
             const std::chrono::microseconds time(std::clamp<gint64>(changed, 0, g_get_monotonic_time()));
             self->adapter_.primary_read(request, std::chrono::steady_clock::time_point(time), too_long != FALSE,
                                         text);

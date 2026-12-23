@@ -34,27 +34,28 @@ Modifiers modifiers(std::uint32_t state) {
                      (state & (kMod4 | kSuper)) != 0};
 }
 
-// The modifiers still held after the release of `key`.
-Modifiers still_held(const RawKey& key) {
+// The modifiers held after the event of `key`, whose state tells those from before it.
+Modifiers held_after(const RawKey& key) {
     auto held = modifiers(key.state);
+    const bool down = !key.released();
     switch (key.keyval) {
         case 0xFFE1:  // Shift, left and right
         case 0xFFE2:
-            held.shift = false;
+            held.shift = down;
             break;
         case 0xFFE3:  // Control
         case 0xFFE4:
-            held.ctrl = false;
+            held.ctrl = down;
             break;
         case 0xFFE7:  // Meta, which is Alt with Shift, and Alt
         case 0xFFE8:
         case 0xFFE9:
         case 0xFFEA:
-            held.alt = false;
+            held.alt = down;
             break;
         case 0xFFEB:  // Super
         case 0xFFEC:
-            held.super = false;
+            held.super = down;
             break;
         default:
             break;
@@ -105,6 +106,7 @@ Adapter::Adapter(Host& host) : host_(host), queue_(host), controller_(*this) {}
 
 bool Adapter::key(Layout engine, const RawKey& key) {
     engine_ = engine;
+    now_held_ = held_after(key);
     const bool consumed =
         key.released() ? hold(key) || released(key) : repeats(key) || hold(key) || pressed(key);
     proceed();
@@ -178,11 +180,8 @@ bool Adapter::pressed(const RawKey& key) {
 }
 
 bool Adapter::released(const RawKey& key) {
-    if (action_) {
-        // An undo it starts must not run before it.
-        late_releases_.push_back(still_held(key));
-    } else {
-        controller_.release(still_held(key));
+    if (!action_) {  // else at its end: an undo it starts must not run before it
+        controller_.release(now_held_);
     }
     if (std::erase(consumed_, key.keycode) > 0) {
         return true;
@@ -304,8 +303,11 @@ void Adapter::run_action(const Report& field) {
         outdated_at_ = outdated_at;
         host_.refuse(Refusal::TooLong);
     }
+    if (!commits_.empty()) {
+        previous_report_ = report_;
+    }
     send_commits();
-    tell_releases();
+    controller_.release(now_held_);
 }
 
 void Adapter::refuse_action(Refusal reason) {
@@ -317,13 +319,7 @@ void Adapter::cancel_action() {
     if (action_) {
         action_.reset();
         host_.stop_answer_limit();
-        tell_releases();
-    }
-}
-
-void Adapter::tell_releases() {
-    for (const auto& held : std::exchange(late_releases_, {})) {
-        controller_.release(held);
+        controller_.release(now_held_);
     }
 }
 

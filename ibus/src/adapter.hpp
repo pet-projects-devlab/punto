@@ -129,8 +129,6 @@ private:
     void refuse_action(Refusal reason);
     // Ends the action without carrying it out.
     void cancel_action();
-    // Tells the controller of the releases that passed during the action.
-    void tell_releases();
     // True when the key is held back by the action. A shortcut cancels it instead.
     [[nodiscard]] bool hold(const RawKey& key);
     void reset_field();
@@ -161,7 +159,8 @@ private:
     bool reports_text_ = false;  // it reported a text that is not empty
     std::optional<Report> report_;
     std::chrono::steady_clock::time_point reported_at_;
-    // The last report of the previous field, until this one sent a different one: IBus may repeat it.
+    // The last report of the previous field, or from before the replacement of a selection, until the field sent
+    // a different one: IBus may repeat it.
     std::optional<Report> previous_report_;
     // Selections from before this time do not count.
     std::chrono::steady_clock::time_point outdated_at_;
@@ -189,7 +188,7 @@ private:
     std::optional<Action> action_;
     std::uint32_t request_ = 0;            // number of the latest request for the primary selection
     std::deque<RawKey> held_keys_;         // pressed during the action, with their releases
-    std::vector<Modifiers> late_releases_;  // still held after each release that passed during the action
+    Modifiers now_held_;                // after the latest key event, also when keys are held back
     std::optional<Report> running_on_;  // what the controller is told of the field during run_action()
     std::string commits_;               // of the controller, not yet passed to the queue
     std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue

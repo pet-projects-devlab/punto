@@ -110,6 +110,8 @@ private:
         std::chrono::steady_clock::time_point since;
     };
 
+    // How long a field that reports its text may take to confirm the erasing.
+    static std::chrono::milliseconds confirm_limit(const Erasing& erasing);
     // Keeps the text of the first entry, a started replacement.
     void keep_text();
     // Sends the entries in their order, up to a replacement that has to wait.

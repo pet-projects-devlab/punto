@@ -38,9 +38,11 @@ bool hold(Modifiers& held, std::string_view modifier) {
     return true;
 }
 
-// The special keys, which type nothing, lie between the letters and the symbols made from Unicode.
+// The special keys lie between the letters and the symbols made from Unicode. Of them only the space, the
+// signs, the digits and the equals sign of the keypad type text.
 bool types_text(std::uint32_t keyval) {
-    return keyval < 0xFE00 || keyval >= 0x01000000;
+    return keyval < 0xFE00 || keyval >= 0x01000000 || keyval == 0xFF80 || (keyval >= 0xFFAA && keyval <= 0xFFB9) ||
+           keyval == 0xFFBD;
 }
 
 }  // namespace

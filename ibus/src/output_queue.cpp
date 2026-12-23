@@ -9,7 +9,7 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// How long the text waits for a field that reports its text to confirm the erasing. LibreOffice Writer never
+// How long the text waits at least for a field that reports its text to confirm the erasing. LibreOffice Writer never
 // does; a shorter limit breaks words in applications that are busy for longer.
 constexpr std::chrono::milliseconds kConfirmLimit = 250ms;
 // How long a text is kept for the return of its field.
@@ -167,7 +167,7 @@ void OutputQueue::reported(const Report& report) {
     if (waiting_) {
         const auto count = std::get<Replacement>(entries_.front()).erasing.count;
         if (std::ranges::any_of(reports_, [&](const Report& earlier) {
-                return without_erased(earlier, count) == report;
+                return earlier.cursor == report.cursor + count && without_erased(earlier, count) == report;
             })) {
             wait_expired();
         }
@@ -178,7 +178,8 @@ void OutputQueue::reported(const Report& report) {
     reports_.push_back(report);
     if (!report.text.empty() && !std::exchange(reports_text_, true) && waiting_) {
         const auto passed = std::chrono::duration_cast<std::chrono::milliseconds>(sink_.now() - erased_at_);
-        sink_.start_wait(std::max(kConfirmLimit - passed, 0ms));
+        const auto limit = confirm_limit(std::get<Replacement>(entries_.front()).erasing);
+        sink_.start_wait(std::max(limit - passed, 0ms));
     }
 }
 
@@ -197,6 +198,10 @@ void OutputQueue::wait_expired() {
 void OutputQueue::pause(bool on) {
     paused_ = on;
     send();
+}
+
+std::chrono::milliseconds OutputQueue::confirm_limit(const Erasing& erasing) {
+    return std::max(kConfirmLimit, erasing.delay);
 }
 
 bool OutputQueue::idle() const {
@@ -227,7 +232,7 @@ void OutputQueue::send() {
                 case EraseWay::BackSpaces:
                     waiting_ = true;
                     erased_at_ = sink_.now();
-                    sink_.start_wait(reports_text_ ? kConfirmLimit : erasing.delay);
+                    sink_.start_wait(reports_text_ ? confirm_limit(erasing) : erasing.delay);
                     sink_.backspaces(erasing.count);
                     return;
             }
