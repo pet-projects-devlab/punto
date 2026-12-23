@@ -1,13 +1,16 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {InputMethod} from 'resource:///org/gnome/shell/misc/inputMethod.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
+import {attach, Forwarder} from './forwarder.js';
 import {Indicator} from './indicator.js';
 import {EngineLink} from './link.js';
 import {PrimaryReader} from './primary.js';
@@ -28,6 +31,9 @@ const CLOCK = {
         return () => GLib.source_remove(source);
     },
 };
+
+// The name Mutter gives to the devices of create_virtual_device().
+const VIRTUAL_KEYBOARD = 'Virtual keyboard device for seat';
 
 export default class PuntoExtension extends Extension {
     enable() {
@@ -60,6 +66,7 @@ export default class PuntoExtension extends Extension {
             onRefused: reason => this._showRefusal(reason),
         });
 
+        this._deliverKeys();
         this._settings?.connectObject('changed', () => this._refresh(), this);
         this._sources.connectObject('sources-changed', () => this._refresh(), this);
         // Only the time of the change; the text is read when the engine asks.
@@ -78,6 +85,8 @@ export default class PuntoExtension extends Extension {
         global.display.disconnectObject(this);
         global.display.get_selection().disconnectObject(this);
         this._sources.disconnectObject(this);
+        this._injections.clear();
+        this._detach();
         this._settings?.disconnectObject(this);
         this._link.destroy();
         this._reader.destroy();
@@ -85,6 +94,38 @@ export default class PuntoExtension extends Extension {
         this._indicator.destroy();
         this._link = this._reader = this._reviver = this._indicator = this._settings = this._sources = null;
         this._icon = this._texts = this._focus = null;
+        this._injections = this._detach = this._forwarder = this._keyboard = this._focusWindow = null;
+    }
+
+    // Takes the keys and texts of the engine from the input method of the Shell; see forwarder.js.
+    _deliverKeys() {
+        const inputMethod = Main.inputMethod;
+        const commit = inputMethod.commit;
+        this._keyboard = Clutter.get_default_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        this._forwarder = new Forwarder({
+            send: (code, press) => this._keyboard.notify_key(GLib.get_monotonic_time(), code,
+                press ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED),
+            commit: text => commit.call(inputMethod, text),
+            modifiers: () => {
+                const [, , state] = global.get_pointer();
+                return {
+                    shift: (state & Clutter.ModifierType.SHIFT_MASK) !== 0,
+                    ctrl: (state & Clutter.ModifierType.CONTROL_MASK) !== 0,
+                    alt: (state & Clutter.ModifierType.MOD1_MASK) !== 0,
+                    super: (state & (Clutter.ModifierType.MOD4_MASK | Clutter.ModifierType.SUPER_MASK)) !== 0,
+                };
+            },
+            clock: CLOCK,
+        });
+        this._detach = attach(inputMethod, this._forwarder, () => active(this._sources));
+        const forwarder = this._forwarder;
+        this._injections = new InjectionManager();
+        this._injections.overrideMethod(InputMethod.prototype, 'vfunc_filter_key_event', original => function (event) {
+            const own = event.get_source_device()?.get_device_name() === VIRTUAL_KEYBOARD;
+            const press = event.type() === Clutter.EventType.KEY_PRESS;
+            return forwarder.filter(event.get_key_code() - 8, press, own) ? false : original.call(this, event);
+        });
     }
 
     // Null when the settings of the engine are not installed.
@@ -125,11 +166,15 @@ export default class PuntoExtension extends Extension {
     _showRefusal(reason) {
         const text = this._texts.refusals[reason];
         if (text)
-            Main.osdWindowManager.show(-1, this._icon, text, null, null);
+            Main.osdWindowManager.showAll(this._icon, text, null, null);
     }
 
     _focusChanged() {
         const window = global.display.focus_window;
+        if (window !== this._focusWindow) {
+            this._focusWindow = window;
+            this._forwarder.drop();
+        }
         const app = window ? Shell.WindowTracker.get_default().get_window_app(window) : null;
         const program = programName({
             desktopId: app && !app.is_window_backed() ? app.get_id() : null,
