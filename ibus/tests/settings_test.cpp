@@ -61,12 +61,17 @@ TEST_CASE("Changed hotkey applies at once") {
     REQUIRE(activate("punto-us"));
     client.type("a ");  // the program runs
     TestSettings settings("org.punto.ibus");
-    settings.set("convert-word", {"NoSuchKey", "F12"});
+    settings.set("convert-word", {"NoSuchKey", "<Control>F12", "<Shift>F11", "F12"});
     client.type("ghbdtn");
     CHECK(client.tap(IBUS_KEY_Pause));
     client.type("ghbdtn");
+    CHECK(client.tap(IBUS_KEY_F12, IBUS_CONTROL_MASK));
+    client.type("ghbdtn");
     CHECK_FALSE(client.tap(IBUS_KEY_F12));
-    CHECK(run_until([&] { return client.text == "a ghbdtnпривет"; }));
+    CHECK(run_until([&] { return client.text == "a ghbdtnghbdtnпривет"; }));
+    client.type(" ghbdtn");
+    CHECK_FALSE(client.tap(IBUS_KEY_F11, IBUS_SHIFT_MASK));
+    CHECK(run_until([&] { return client.text == "a ghbdtnghbdtnпривет привет"; }));
 }
 
 TEST_CASE("Excluded program gets all keys") {

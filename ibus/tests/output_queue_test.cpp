@@ -113,6 +113,30 @@ TEST_CASE("Application that never confirms gets the text after the limit") {
     }
 }
 
+TEST_CASE("Long erasing is sent in portions") {
+    Fixture f;
+    f.report(std::string(120, 'f'));
+    f.replace(120, "привет");
+    CHECK(f.host.take() == Lines{"backspace 50"});
+    CHECK(f.queue.hold(press('x', "x")));
+    f.report(std::string(71, 'f'));
+    CHECK(f.host.take().empty());
+    f.report(std::string(70, 'f'));
+    CHECK(f.host.take() == Lines{"backspace 50"});
+    SECTION("confirmed") {
+        f.report(std::string(20, 'f'));
+        CHECK(f.host.take() == Lines{"backspace 20"});
+        f.report("");
+    }
+    SECTION("or after the limit") {
+        CHECK(f.wait_of(250ms));
+        CHECK(f.host.take() == Lines{"backspace 20"});
+        CHECK(f.wait_of(250ms));
+    }
+    CHECK(f.host.take() == Lines{"commit привет", "key x"});
+    CHECK(f.queue.idle());
+}
+
 TEST_CASE("Field without reports gets the text after the commit delay") {
     Fixture f;
     SECTION("no report") {}
@@ -295,6 +319,30 @@ TEST_CASE("Kept text is inserted when the field comes back") {
         f.leave_and_return(1s, "cd ");
         CHECK(f.host.take() == Lines{"commit при"});
     }
+}
+
+TEST_CASE("Focus lost between portions puts the erased text back") {
+    const auto field = [](std::size_t letters) {
+        std::string text = "ab ";
+        for (std::size_t i = 0; i < letters; ++i) {
+            text += "ы";
+        }
+        return punto::Report{text + " end", letters + 3, letters + 3};
+    };
+    Fixture f;
+    f.queue.reported(field(60));
+    f.replace(60, "other");
+    CHECK(f.queue.hold(press('x', "x")));
+    f.queue.focus_out();
+    f.host.take();
+    f.host.time += 5s;
+    f.queue.focus_in(EraseWay::BackSpaces);
+    f.queue.reported(field(10));
+    std::string erased;
+    for (int i = 0; i < 50; ++i) {
+        erased += "ы";
+    }
+    CHECK(f.host.take() == Lines{"commit " + erased + "x"});
 }
 
 TEST_CASE("Only the started replacement is kept") {

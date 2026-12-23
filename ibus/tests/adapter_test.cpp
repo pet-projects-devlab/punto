@@ -638,6 +638,8 @@ TEST_CASE("Selection hotkeys act on the selected text") {
 }
 
 TEST_CASE("Long replacement is one commit") {
+    Lines undone(20, "backspace 50");
+    undone.push_back("commit " + repeated(1000, "а"));
     Fixture f;
     f.focus();
     f.select(std::string(1900, 'f'));
@@ -651,21 +653,7 @@ TEST_CASE("Long replacement is one commit") {
         f.report(std::string(1000, 'f'));
         f.action();
         f.undo_time();
-        CHECK(f.finish() == Lines{"backspace 1000", "commit " + repeated(1000, "а")});
-    }
-    SECTION("whose text waits longer for more characters") {
-        f.select(repeated(1000, "а"));
-        f.action();
-        f.report(std::string(1000, 'f'));
-        f.action();
-        f.undo_time();
-        CHECK(f.host.wait == 1030ms);
-        f.host.time += 400ms;
-        f.report(std::string(500, 'f'));
-        CHECK(f.host.wait == 1030ms);
-        f.host.take();
-        f.report("");
-        CHECK(f.finish() == Lines{"commit " + repeated(1000, "а")});
+        CHECK(f.finish() == undone);
     }
     SECTION("also when the next hotkey sends the text of the undo") {
         f.select(repeated(1000, "а"));
@@ -677,7 +665,7 @@ TEST_CASE("Long replacement is one commit") {
         f.host.timers.erase(Timer::Undo);
         f.adapter.timer_expired(Timer::Undo);
         CHECK(f.adapter.key(f.engine, press(kPause)));
-        CHECK(f.finish() == Lines{"backspace 1000", "commit " + repeated(1000, "а")});
+        CHECK(f.finish() == undone);
     }
 }
 
