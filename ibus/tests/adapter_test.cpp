@@ -290,6 +290,63 @@ TEST_CASE("Events without a focused field do nothing") {
     CHECK(f.finish().empty());
 }
 
+TEST_CASE("First focus told twice is one field") {
+    Fixture f;
+    f.host.attached = true;
+    SECTION("after an own switch") {
+        f.focus();
+        f.type("ghbdtn");
+        f.hotkey();
+        CHECK(f.finish() == Lines{"backspace 6", "commit привет", "switch ru"});
+        f.adapter.focus_out();
+        f.engine = Layout::Ru;
+        f.focus("", "");
+        Lines output{"switch us"};  // nothing is erased or committed
+        SECTION("with the same context") {
+            f.focus();
+            CHECK(f.adapter.client() == kShell);
+            output = {"backspace 6", "commit ghbdtn", "switch us"};
+        }
+        SECTION("not with another context") { f.focus(kShell, "/context/2"); }
+        SECTION("not after a focus loss") {
+            f.adapter.focus_out();
+            f.focus();
+        }
+        SECTION("not from another engine") {
+            f.engine = Layout::Us;
+            f.focus();
+            output = {"switch ru"};
+        }
+        SECTION("not once more without a client") { f.focus("", ""); }
+        f.hotkey();
+        CHECK(f.finish() == output);
+    }
+    SECTION("in the first field") {
+        f.focus("", "");
+        f.type("ghbdtn");
+        f.focus();
+        f.hotkey();
+        CHECK(f.finish() == Lines{"backspace 6", "commit привет", "switch ru"});
+    }
+    SECTION("the client tells how to erase") {
+        f.focus("", "");
+        f.adapter.capabilities(true);
+        f.type("ghbdtn");
+        f.report("ghbdtn");
+        f.focus(kGtk);
+        f.hotkey();
+        CHECK(f.finish() == Lines{"delete 6", "commit привет", "switch ru"});
+    }
+    SECTION("not when the client was known") {
+        f.focus();
+        f.type("ghbdtn");
+        SECTION("without the client") { f.focus("", ""); }
+        SECTION("with it") { f.focus(); }
+        f.hotkey();
+        CHECK(f.finish() == Lines{"switch ru"});
+    }
+}
+
 TEST_CASE("Click forgets the word") {
     Fixture f;
     f.focus();
