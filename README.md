@@ -5,6 +5,7 @@
 Punto fixes text typed in the wrong keyboard layout on Linux. You type `ghbdtn`, press **Pause**, and the word
 becomes `привет`; the system layout switches too. It works on KDE Plasma with the Fcitx5 input method, on X11
 and Wayland, for the Russian and US layouts. Conversion is manual only: Punto never guesses or switches on its own.
+Support for GNOME with IBus is in development.
 
 ## What it does
 
