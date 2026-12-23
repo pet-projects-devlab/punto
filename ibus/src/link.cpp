@@ -16,6 +16,7 @@ constexpr const char* kNotAttached = "org.punto.IBus1.Error.NotAttached";
 constexpr const char* kDescription = R"(<node>
   <interface name="org.punto.IBus1">
     <method name="Attach"/>
+    <method name="Detach"/>
     <method name="SetProgram"><arg name="program" type="s" direction="in"/></method>
     <method name="SetPrimarySelection"><arg name="text" type="s" direction="in"/></method>
     <signal name="SwitchEngine"><arg name="engine" type="s"/></signal>
@@ -79,6 +80,8 @@ void Link::on_call(GDBusConnection*, const gchar* sender, const gchar*, const gc
             self->attach(sender);
         } else if (self->caller_ != sender) {
             served = false;
+        } else if (called == "Detach") {
+            self->detach();
         } else {
             const gchar* text = nullptr;
             g_variant_get(arguments, "(&s)", &text);
