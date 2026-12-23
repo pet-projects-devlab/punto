@@ -89,6 +89,8 @@ private:
     // The client is an application by itself, neither GNOME Shell nor unknown.
     [[nodiscard]] bool is_application() const;
     [[nodiscard]] EraseWay way() const;
+    void start_field();
+    void end_field();
     // Asks for the wanted engine as soon as all output is sent.
     void request_switch();
     // The events held back during the own switch count now.

@@ -84,9 +84,13 @@ void Adapter::focus_in(Layout engine, const FieldInfo& field) {
         if (engine == *switching_ && (field.context == info_.context || field.context.empty() || info_.context.empty())) {
             held_back_.clear();  // caused by the switch: the field is still the same
             engine_ = engine;
+            // An engine that is not told its client must not rely on the previous one: see is_application().
+            info_.client = field.client;
+            queue_.set_way(way());
             end_switch();
             return;
         }
+        held_back_.push_back(HeldBack::FocusOut);  // also when nobody told it
         end_switch();
     }
     focus_out();
@@ -95,9 +99,13 @@ void Adapter::focus_in(Layout engine, const FieldInfo& field) {
     }
     engine_ = engine;
     info_ = field;
-    field_ = std::to_string(++fields_);
     purpose_ = Purpose::Other;
     can_report_ = false;
+    start_field();
+}
+
+void Adapter::start_field() {
+    field_ = std::to_string(++fields_);
     reports_text_ = false;
     queue_.focus_in(way());
     controller_.focus_in(*field_);
@@ -108,6 +116,10 @@ void Adapter::focus_out() {
         held_back_.push_back(HeldBack::FocusOut);
         return;
     }
+    end_field();
+}
+
+void Adapter::end_field() {
     if (!field_) {
         return;
     }
@@ -133,10 +145,13 @@ void Adapter::reset() {
 }
 
 void Adapter::purpose(Purpose purpose) {
-    if (purpose == Purpose::Password && purpose_ != Purpose::Password) {
-        controller_.reset();
-    }
+    const bool became_password = purpose == Purpose::Password && purpose_ != Purpose::Password;
     purpose_ = purpose;
+    if (became_password && field_) {
+        // Nothing of the field before may end here.
+        end_field();
+        start_field();
+    }
     queue_.set_way(way());
 }
 
@@ -146,7 +161,7 @@ void Adapter::capabilities(bool reports_text) {
 }
 
 void Adapter::reported(const Report& report) {
-    if (!field_) {
+    if (!field_ || purpose_ == Purpose::Password) {
         return;
     }
     report_ = report;

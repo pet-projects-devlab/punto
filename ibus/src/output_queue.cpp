@@ -61,6 +61,9 @@ void OutputQueue::focus_in(EraseWay way) {
     reports_text_ = false;
     reports_.clear();
     key_pressed_ = false;
+    if (kept_ && sink_.now() - kept_->since > kKeepTime) {
+        kept_.reset();
+    }
 }
 
 void OutputQueue::set_way(EraseWay way) {
@@ -140,12 +143,13 @@ bool OutputQueue::hold(const RawKey& key) {
     if (entries_.empty()) {
         return false;
     }
-    // A release overtaking its own press would leave the key pressed for the application.
-    const bool press_held = key.released() && std::ranges::any_of(entries_, [&](const Entry& entry) {
+    // A release goes the way of its press: overtaking a held one, or lost with the queue after a press that
+    // passed, it would leave the key pressed for the application.
+    const bool press_held = std::ranges::any_of(entries_, [&](const Entry& entry) {
         const auto* held = std::get_if<RawKey>(&entry);
         return held != nullptr && held->keycode == key.keycode && !held->released();
     });
-    if (is_shortcut(key) && !press_held) {
+    if (key.released() ? !press_held : is_shortcut(key)) {
         return false;
     }
     entries_.emplace_back(key);
