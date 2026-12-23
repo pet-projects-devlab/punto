@@ -1,21 +1,190 @@
 #include "output_queue.hpp"
 
+#include <algorithm>
+#include <utility>
+
 namespace punto::ibus {
 
+namespace {
+
+using namespace std::chrono_literals;
+
+// How long the text waits for a field that reports its text to confirm the erasing. LibreOffice Writer never
+// does; a shorter limit breaks words in applications that are busy for longer.
+constexpr std::chrono::milliseconds kConfirmLimit = 250ms;
+
+// A key that is, or is pressed with, Ctrl, Alt, Super, Meta or Hyper: a shortcut, perhaps of the desktop.
+bool is_shortcut(const RawKey& key) {
+    constexpr std::uint32_t kControlL = 0xFFE3;
+    constexpr std::uint32_t kControlR = 0xFFE4;
+    constexpr std::uint32_t kMetaL = 0xFFE7;  // Meta, Alt, Super and Hyper, left and right
+    constexpr std::uint32_t kHyperR = 0xFFEE;
+    using namespace key_state;
+    return key.keyval == kControlL || key.keyval == kControlR ||
+           (key.keyval >= kMetaL && key.keyval <= kHyperR) ||
+           (key.state & (kControl | kAlt | kMod4 | kSuper | kHyper | kMeta)) != 0;
+}
+
+// `report` without the `count` characters left of the cursor; nothing when it cannot be the text from before
+// the erasing.
+std::optional<Report> without_erased(const Report& report, std::size_t count) {
+    if (report.cursor != report.anchor || report.cursor < count) {
+        return std::nullopt;
+    }
+    // Byte offset of the character at `position`.
+    const auto offset = [&text = report.text](std::size_t position) {
+        std::size_t at = 0;
+        for (; at < text.size(); ++at) {
+            if ((static_cast<unsigned char>(text[at]) & 0xC0U) != 0x80U && position-- == 0) {
+                break;
+            }
+        }
+        return at;
+    };
+    Report rest = report;
+    rest.cursor = rest.anchor = report.cursor - count;
+    const auto begin = offset(rest.cursor);
+    rest.text.erase(begin, offset(report.cursor) - begin);
+    return rest;
+}
+
+}  // namespace
+
 OutputQueue::OutputQueue(OutputSink& sink) : sink_(sink) {}
-void OutputQueue::focus_in(EraseWay) {}
-void OutputQueue::set_way(EraseWay) {}
-void OutputQueue::focus_out() {}
-void OutputQueue::erase(std::size_t, std::chrono::milliseconds) {}
-void OutputQueue::commit(const std::string&) {}
-bool OutputQueue::hold(const RawKey&) { return false; }
-void OutputQueue::reported(const Report&) {}
-void OutputQueue::wait_expired() {}
-void OutputQueue::pause(bool) {}
-bool OutputQueue::idle() const { return true; }
+
+void OutputQueue::focus_in(EraseWay way) {
+    focus_out();
+    focused_ = true;
+    way_ = way;
+    reports_text_ = false;
+    reports_.clear();
+}
+
+void OutputQueue::set_way(EraseWay way) {
+    way_ = way;
+}
+
+void OutputQueue::focus_out() {
+    focused_ = false;
+    erasing_.reset();
+    entries_.clear();
+    if (std::exchange(waiting_, false)) {
+        sink_.stop_wait();
+    }
+}
+
+void OutputQueue::erase(std::size_t count, std::chrono::milliseconds delay) {
+    if (focused_) {
+        if (idle() && reports_.size() > 1) {
+            reports_.erase(reports_.begin(), reports_.end() - 1);
+        }
+        erasing_ = Erasing{count, delay};
+    }
+}
+
+void OutputQueue::commit(const std::string& text) {
+    if (!focused_) {
+        return;
+    }
+    if (const auto erasing = std::exchange(erasing_, std::nullopt)) {
+        entries_.emplace_back(Replacement{*erasing, text});
+    } else {
+        entries_.emplace_back(text);
+    }
+    send();
+}
+
+bool OutputQueue::hold(const RawKey& key) {
+    if (entries_.empty()) {
+        return false;
+    }
+    // A release overtaking its own press would leave the key pressed for the application.
+    const bool press_held = key.released() && std::ranges::any_of(entries_, [&](const Entry& entry) {
+        const auto* held = std::get_if<RawKey>(&entry);
+        return held != nullptr && held->keycode == key.keycode && !held->released();
+    });
+    if (is_shortcut(key) && !press_held) {
+        return false;
+    }
+    entries_.emplace_back(key);
+    return true;
+}
+
+void OutputQueue::reported(const Report& report) {
+    if (!focused_) {
+        return;
+    }
+    if (waiting_) {
+        const auto count = std::get<Replacement>(entries_.front()).erasing.count;
+        if (std::ranges::any_of(reports_, [&](const Report& earlier) {
+                return without_erased(earlier, count) == report;
+            })) {
+            wait_expired();
+        }
+    }
+    if (idle()) {
+        reports_.clear();
+    }
+    reports_.push_back(report);
+    if (!report.text.empty() && !std::exchange(reports_text_, true) && waiting_) {
+        const auto passed = std::chrono::duration_cast<std::chrono::milliseconds>(sink_.now() - erased_at_);
+        sink_.start_wait(std::max(kConfirmLimit - passed, 0ms));
+    }
+}
+
+void OutputQueue::wait_expired() {
+    if (!std::exchange(waiting_, false)) {
+        return;
+    }
+    sink_.stop_wait();
+    const auto text = std::move(std::get<Replacement>(entries_.front()).text);
+    entries_.pop_front();
+    sink_.commit(text);
+    send();
+}
+
+void OutputQueue::pause(bool on) {
+    paused_ = on;
+    send();
+}
+
+bool OutputQueue::idle() const {
+    return entries_.empty() && !erasing_;
+}
+
 std::optional<std::chrono::steady_clock::time_point> OutputQueue::last_output() const {
-    static_cast<void>(sink_);
-    return std::nullopt;
+    return last_output_;
+}
+
+void OutputQueue::send() {
+    while (!entries_.empty() && !waiting_) {
+        if (const auto* replacement = std::get_if<Replacement>(&entries_.front())) {
+            if (paused_) {
+                return;
+            }
+            const auto& [erasing, text] = *replacement;
+            switch (way_) {
+                case EraseWay::InCommit:
+                    sink_.commit(std::string(erasing.count, '\x7f') + text);
+                    break;
+                case EraseWay::Direct:
+                    sink_.delete_before(erasing.count);
+                    sink_.commit(text);
+                    break;
+                case EraseWay::BackSpaces:
+                    waiting_ = true;
+                    erased_at_ = sink_.now();
+                    sink_.start_wait(reports_text_ ? kConfirmLimit : erasing.delay);
+                    sink_.backspaces(erasing.count);
+                    return;
+            }
+        } else if (const auto* key = std::get_if<RawKey>(&entries_.front())) {
+            sink_.send_key(*key);
+        } else {
+            sink_.commit(std::get<std::string>(entries_.front()));
+        }
+        entries_.pop_front();
+    }
 }
 
 }  // namespace punto::ibus

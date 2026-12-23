@@ -8,6 +8,7 @@
 #include <deque>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace punto::ibus {
@@ -87,7 +88,34 @@ public:
     [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> last_output() const;
 
 private:
+    struct Erasing {
+        std::size_t count = 0;
+        std::chrono::milliseconds delay{};
+    };
+    struct Replacement {
+        Erasing erasing;
+        std::string text;
+    };
+    using Entry = std::variant<Replacement, std::string, RawKey>;
+
+    // Sends the entries in their order, up to a replacement that has to wait.
+    void send();
+
     OutputSink& sink_;
+    bool focused_ = false;
+    bool paused_ = false;
+    EraseWay way_ = EraseWay::BackSpaces;
+    // An erasing whose text is not known yet.
+    std::optional<Erasing> erasing_;
+    std::deque<Entry> entries_;
+    // The BackSpaces of the first entry are sent, its text is not.
+    bool waiting_ = false;
+    std::chrono::steady_clock::time_point erased_at_;
+    std::optional<std::chrono::steady_clock::time_point> last_output_;
+    // The field sent a report that is not empty since it got the focus.
+    bool reports_text_ = false;
+    // The last report before the queue had something to send, and all since then.
+    std::vector<Report> reports_;
 };
 
 }  // namespace punto::ibus
