@@ -11,6 +11,8 @@ for file in metadata.json extension.js prefs.js icons/punto-symbolic.svg \
     $(sed -n "s/.* from '\.\/\([^']*\)';\$/\1/p" ./*.js | sort -u); do
     [ -s "$file" ] || { echo "missing: $file" >&2; result=1; }
 done
+[ -s setup.js ] || { echo "missing: setup.js" >&2; result=1; }
+[ -x "$folder/usr/bin/punto-gnome-setup" ] || { echo "missing: usr/bin/punto-gnome-setup" >&2; result=1; }
 gjs -c '
 const [, bytes] = imports.gi.GLib.file_get_contents("metadata.json");
 const data = JSON.parse(new TextDecoder().decode(bytes));

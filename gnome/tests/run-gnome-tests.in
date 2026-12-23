@@ -3,4 +3,5 @@
 unset DISPLAY WAYLAND_DISPLAY
 # The tests close connections at any moment; under WSL a write to a closed one would kill dbus-daemon.
 trap "" PIPE
-exec dbus-run-session -- "@GJS@" -m "@CMAKE_CURRENT_SOURCE_DIR@/main.js" pure_test.js hotkeys_test.js link_test.js -- "$@"
+export PUNTO_GNOME_SETUP="@PUNTO_GNOME_SETUP@"
+exec dbus-run-session -- "@GJS@" -m "@CMAKE_CURRENT_SOURCE_DIR@/main.js" pure_test.js hotkeys_test.js link_test.js setup_test.js -- "$@"
