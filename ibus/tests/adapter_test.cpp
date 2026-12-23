@@ -181,6 +181,33 @@ TEST_CASE("Keys typed right after the hotkey follow its text") {
     CHECK(f.finish() == Lines{"commit приветx"});
 }
 
+TEST_CASE("Held keys keep their presses and releases together") {
+    Fixture f;
+    f.focus();
+    f.type("ghbdtn");
+    f.report("ghbdtn");
+    f.hotkey();
+    f.host.take();
+    SECTION("the release of a shortcut passes, also when its key was held back before") {
+        CHECK_FALSE(f.tap('v', "v"));
+        CHECK_FALSE(f.adapter.key(f.engine, press('v', "v", key_state::kControl)));
+        CHECK_FALSE(f.adapter.key(f.engine, release('v', "v", key_state::kControl)));
+        CHECK(f.finish() == Lines{"commit приветv"});
+    }
+    SECTION("a letter still held down repeats as text") {
+        // The application never saw its press, so it does not get the repeated ones either.
+        CHECK(f.adapter.key(f.engine, press('x', "x")));
+        CHECK(f.finish() == Lines{"commit приветx"});
+        CHECK(f.adapter.key(f.engine, press('x', "x")));
+        CHECK(f.adapter.key(f.engine, press('x', "x")));
+        CHECK(f.host.take() == Lines{"commit x", "commit x"});
+        CHECK(f.adapter.key(f.engine, release('x', "x")));
+        CHECK(f.tap('y', "y"));
+        f.hotkey();
+        CHECK(f.host.take() == Lines{"backspace 10"});
+    }
+}
+
 TEST_CASE("Way of erasing follows the field") {
     Fixture f;
     SECTION("Terminal gets erasing and text in one commit") {
