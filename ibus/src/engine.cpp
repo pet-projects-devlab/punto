@@ -97,12 +97,21 @@ void focus_in_id(IBusEngine* engine, const gchar* object_path, const gchar* clie
     });
 }
 
+// Without the ids, as long as ibus-daemon does not know yet that the engine wants them.
+void focus_in(IBusEngine* engine) {
+    focus_in_id(engine, nullptr, nullptr);
+}
+
 void focus_out_id(IBusEngine* engine, const gchar*) {
     guarded([&] {
         if (has_focus(engine)) {
             punto(engine)->host->adapter().focus_out();
         }
     });
+}
+
+void focus_out(IBusEngine* engine) {
+    focus_out_id(engine, nullptr);
 }
 
 void reset(IBusEngine* engine) {
@@ -165,6 +174,8 @@ void punto_engine_init(PuntoEngine*) {}
 void punto_engine_class_init(PuntoEngineClass* klass) {
     auto* engine = IBUS_ENGINE_CLASS(klass);
     engine->process_key_event = process_key_event;
+    engine->focus_in = focus_in;
+    engine->focus_out = focus_out;
     engine->focus_in_id = focus_in_id;
     engine->focus_out_id = focus_out_id;
     engine->reset = reset;
@@ -248,7 +259,6 @@ void IBusHost::serve(GDBusConnection* connection) {
 
 void IBusHost::focus(IBusEngine* engine, Layout layout, const FieldInfo& field) {
     focused_ = engine;
-    client_ = field.client;
     adapter_.focus_in(layout, field);
 }
 
@@ -274,7 +284,7 @@ void IBusHost::backspaces(std::size_t count) {
 
 void IBusHost::delete_before(std::size_t count) {
     // Checked here once more: this request can abort GNOME Shell and end the session.
-    if (focused_ != nullptr && client_ != "gnome-shell") {
+    if (focused_ != nullptr && !adapter_.client().empty() && adapter_.client() != "gnome-shell") {
         ibus_engine_delete_surrounding_text(focused_, -static_cast<gint>(count), static_cast<guint>(count));
     }
 }

@@ -34,7 +34,10 @@ IBusBus* bus() {
 }
 
 bool activate(const std::string& engine) {
-    return ibus_bus_set_global_engine(bus(), engine.c_str()) && active_engine() == engine;
+    const bool active = ibus_bus_set_global_engine(bus(), engine.c_str()) && active_engine() == engine;
+    // The application learns from a signal that the engine wants its text.
+    run_for(std::chrono::milliseconds(30));
+    return active;
 }
 
 std::string active_engine() {

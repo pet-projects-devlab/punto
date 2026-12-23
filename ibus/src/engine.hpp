@@ -90,7 +90,6 @@ private:
     Timeout switch_limit_{[this] { adapter_.switch_expired(); }};
     IBusFactory* factory_ = nullptr;
     IBusEngine* focused_ = nullptr;
-    std::string client_;  // of the focused field
 };
 
 }  // namespace punto::ibus

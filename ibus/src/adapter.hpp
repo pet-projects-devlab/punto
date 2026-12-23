@@ -86,6 +86,8 @@ public:
 private:
     [[nodiscard]] bool pressed(const RawKey& key);
     [[nodiscard]] bool released(const RawKey& key);
+    // The client is an application by itself, neither GNOME Shell nor unknown.
+    [[nodiscard]] bool is_application() const;
     [[nodiscard]] EraseWay way() const;
     // Asks for the wanted engine as soon as all output is sent.
     void request_switch();

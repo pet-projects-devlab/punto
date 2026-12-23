@@ -81,7 +81,7 @@ void Adapter::focus_in(Layout engine, const FieldInfo& field) {
             focus_out();
             return;
         }
-        if (engine == *switching_ && field.context == info_.context) {
+        if (engine == *switching_ && (field.context == info_.context || field.context.empty() || info_.context.empty())) {
             held_back_.clear();  // caused by the switch: the field is still the same
             engine_ = engine;
             end_switch();
@@ -122,7 +122,7 @@ void Adapter::focus_out() {
 
 void Adapter::reset() {
     const auto last = std::max(backspace_passed_, queue_.last_output());
-    if (info_.client != kShell && last && host_.now() - *last <= kOwnResetTime) {
+    if (is_application() && last && host_.now() - *last <= kOwnResetTime) {
         return;
     }
     if (switching_) {
@@ -159,12 +159,16 @@ void Adapter::reported(const Report& report) {
     request_switch();
 }
 
+bool Adapter::is_application() const {
+    return !info_.client.empty() && info_.client != kShell;
+}
+
 EraseWay Adapter::way() const {
     if (purpose_ == Purpose::Terminal) {
         return EraseWay::InCommit;
     }
     // Never Direct for GNOME Shell: more characters than its copy of the text holds abort it.
-    return info_.client != kShell && can_report_ && reports_text_ ? EraseWay::Direct : EraseWay::BackSpaces;
+    return is_application() && can_report_ && reports_text_ ? EraseWay::Direct : EraseWay::BackSpaces;
 }
 
 void Adapter::timer_expired(Timer timer) {
