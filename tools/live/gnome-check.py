@@ -720,8 +720,6 @@ def selection_undo():
                 break
             time.sleep(0.3)
         report(f'{name}: {right} of {count} times 1000 characters restored', right == count, ', '.join(details))
-        if right == count:
-            print(f'      after {", ".join(details)}', flush=True)
         app.close()
 
 
