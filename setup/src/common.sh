@@ -1,84 +1,240 @@
 # What it does:
-#   - Fcitx5 enabled as the KWin input method (System Settings -> Keyboard -> Virtual Keyboard);
-#   - KDE keyboard layouts: English (US) only;
-#   - one Fcitx5 group with keyboard-us (first) and keyboard-ru;
-#   - hotkeys Control+Space and Super+Space, group switching keys cleared;
-#   - one layout shared by all windows;
-#   - no input method popup near the input field;
-#   - a popup in the screen centre on layout switch (like Plasma without Fcitx5);
-#   - US/RU flags in the tray instead of "en"/"ru".
+#   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
+#   - selects Fcitx5 as the input method of KWin (System Settings -> Keyboard -> Virtual Keyboard);
+#   - leaves English (US) as the only KDE keyboard layout: Fcitx5 switches the layouts from now on;
+#   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
+#   - sets the hotkeys Control+Space and Super+Space, and clears the hotkeys that switch groups;
+#   - uses one layout for all windows, without a popup near the input field;
+#   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes.
 #
-# Run as your normal user inside the Plasma session (not as root, not with sudo):
-#   bash fcitx5-setup-manjaro.sh
-# sudo is asked for only to install the packages.
-# Changed files are backed up to ~/.config/fcitx5-setup-backup-<date>/ first.
-# Safe to run again.
+# Run it as your normal user inside the Plasma session (not as root, not with sudo):
+#   bash fcitx5-setup-<your distribution>.sh
+# A file that has to change is first copied to ~/.config/fcitx5-setup-backup-<date>-<time>/. You can run the script again
+# at any time: when everything is set up already, it changes nothing. It does not upgrade the system and does not install Punto.
 
-
-main() {
 set -euo pipefail
 
-if [ "$(id -u)" -eq 0 ]; then
-  echo "Run this script as your normal user, not as root." >&2
-  exit 1
-fi
-if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
-fi
-
-CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
-BACKUP="$CFG/fcitx5-setup-backup-$(date +%Y%m%d-%H%M%S)"
-STD_DESKTOP=/usr/share/applications/org.fcitx.Fcitx5.desktop
+readonly STD_ENTRY=/usr/share/applications/org.fcitx.Fcitx5.desktop
+readonly DOWNLOADS=https://github.com/pet-projects-devlab/punto/releases
 
 step() { printf '\n==> %s\n' "$*"; }
-backup() {
-  local f
-  for f in "$@"; do
-    if [ -e "$f" ]; then
-      mkdir -p "$BACKUP$(dirname "${f#"$HOME"}")"
-      cp -a "$f" "$BACKUP${f#"$HOME"}"
-    fi
-  done
+warn() { printf 'Warning: %s\n' "$*" >&2; }
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------------------------- parts of the distributions
+# src/<distro>.sh sets PACKAGES and defines check_system and install_packages; it may replace the functions below.
+
+extra_warnings() { :; }
+extra_differs() { return 1; }   # is something of extra_setup missing?
+extra_setup() { :; }
+
+# --------------------------------------------------------------------------------------------------------------- the system
+
+os_field() { # name: a field of /etc/os-release
+    (. /etc/os-release 2>/dev/null; printf '%s' "${!1:-}")
 }
 
-# ---------------------------------------------------------------- 1. packages
-step "1/8 Installing packages"
-install_packages
+check_common() {
+    [ "$(id -u)" -ne 0 ] || die "run this script as your normal user, not as root and not with sudo."
+    if ! command -v kwriteconfig6 >/dev/null || ! command -v kreadconfig6 >/dev/null; then
+        die "KDE Plasma 6 is needed: kwriteconfig6 or kreadconfig6 was not found."
+    fi
+}
 
-# ------------------------------------------------- 2. stop Fcitx5 for editing
-# Fcitx5 writes its profile on exit, so it must not run while its files change.
-# KWin starts and stops Fcitx5 itself: clearing its input method stops Fcitx5.
-step "2/8 Stopping Fcitx5"
-CURRENT_IM="$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod || true)"
-case "$CURRENT_IM" in
-  *fcitx*|*Fcitx*) TARGET_IM="$CURRENT_IM" ;;   # keep an existing Fcitx5 entry (e.g. a test wrapper)
-  *)               TARGET_IM="$STD_DESKTOP" ;;
-esac
-backup "$CFG/kwinrc"
-# The popup service (step 7) talks to Fcitx5; keep it stopped while Fcitx5 is down.
-systemctl --user stop fcitx5-layout-osd.service 2>/dev/null || true
-kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""
-for _ in $(seq 1 20); do pgrep -x fcitx5 >/dev/null || break; sleep 0.5; done
-if pgrep -x fcitx5 >/dev/null; then
-  pkill -x fcitx5 || true
-  sleep 1
-fi
+check_variables() {
+    local name
+    [ "${XDG_SESSION_TYPE:-}" = wayland ] || return 0
+    for name in GTK_IM_MODULE QT_IM_MODULE; do
+        [ -n "${!name:-}" ] || continue
+        warn "$name=${!name} is set in this Wayland session. Programs then do not use the input method of KWin, and Punto may not
+  work in them. Remove it where it is set, for example in ~/.config/environment.d, ~/.profile or /etc/environment."
+    done
+}
 
-# ----------------------------------------------------- 3. KDE layouts: us only
-step "3/8 KDE keyboard layouts: English (US) only"
-backup "$CFG/kxkbrc"
-kwriteconfig6 --file kxkbrc --group Layout --key Use true
-kwriteconfig6 --file kxkbrc --group Layout --key LayoutList us
-kwriteconfig6 --file kxkbrc --group Layout --key VariantList ""
-kwriteconfig6 --file kxkbrc --group Layout --key DisplayNames ""
-dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig 2>/dev/null || true
+kwin_runs() { pgrep -u "$(id -u)" -x kwin_wayland >/dev/null; }
+fcitx_runs() { pgrep -u "$(id -u)" -x fcitx5 >/dev/null; }
+fcitx_runs_under_kwin() {
+    local pid
+    pid=$(pgrep -u "$(id -u)" -o -x fcitx5) || return 1
+    [ "$(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d ' ')")" = kwin_wayland ]
+}
 
-# --------------------------------------------- 4. Fcitx5 profile: one group
-step "4/8 Fcitx5: keyboard-us and keyboard-ru in one group"
-mkdir -p "$CFG/fcitx5"
-backup "$CFG/fcitx5/profile"
-cat > "$CFG/fcitx5/profile" <<'EOF'
+# ------------------------------------------------------------------------------------------------------- files and backup
+
+# The path in the backup folder is the path in the home folder; a file outside it goes to outside-home/ there.
+backup() { # file
+    local copy
+    [ -e "$1" ] || return 0
+    case $1 in
+        "$HOME"/*) copy=$BACKUP/${1#"$HOME"/} ;;
+        *) copy=$BACKUP/outside-home/${1#/} ;;
+    esac
+    [ ! -e "$copy" ] || return 0        # keep the state before the run
+    mkdir -p "$(dirname "$copy")"
+    cp -pL "$1" "$copy"
+}
+
+# The wanted files are collected first and written only when they differ.
+FILES=()
+wanted_file() { # target; the content comes from the standard input
+    FILES+=("$1")
+    cat >"$STAGE/${#FILES[@]}"
+}
+wanted_copy() { printf '%s/%s' "$STAGE" "$(($1 + 1))"; }   # index in FILES
+
+# An INI file of Fcitx5 as lines "value<TAB>section<TAB>key=value" and "list<TAB>section" (a section or an empty value).
+# Fcitx5 writes a value that equals its default as the comment "# key=value".
+ini_lines() {
+    awk '/^\[.*\]$/ { section = substr($0, 2, length($0) - 2); print "list\t" section; next }
+        { sub(/^# ?/, ""); at = index($0, "="); if (!at) next }
+        at == length($0) { print "list\t" section "/" substr($0, 1, at - 1); next }
+        { print "value\t" section "\t" $0 }' "$1"
+}
+ini_values() { ini_lines "$1" | grep '^value' | sort; }
+
+# The profile must have the same groups and layouts.
+same_profile() { [ "$(ini_values "$1")" = "$(ini_values "$2")" ]; }
+
+# Every value of ours must be there, and a list we leave empty must be empty. Other settings are the user's.
+same_config() { # ours, installed
+    local ours theirs kind section value
+    ours=$(ini_lines "$1")
+    theirs=$(ini_lines "$2")
+    while IFS=$'\t' read -r kind section value; do
+        if [ "$kind" = value ]; then
+            grep -qxF -- "$kind"$'\t'"$section"$'\t'"$value" <<<"$theirs" || return 1
+        elif ! grep -qF -- $'value\t'"$section"$'\t' <<<"$ours"; then
+            grep -qxF -- "$kind"$'\t'"$section" <<<"$theirs" || return 1
+            ! grep -qF -- $'value\t'"$section"$'\t' <<<"$theirs" || return 1
+        fi
+    done <<<"$ours"
+}
+
+file_differs() { # index in FILES
+    local target=${FILES[$1]} wanted
+    wanted=$(wanted_copy "$1")
+    [ -e "$target" ] || return 0
+    case $target in
+        "$CFG/fcitx5/profile") ! same_profile "$wanted" "$target" ;;
+        "$CFG/fcitx5/config") ! same_config "$wanted" "$target" ;;
+        "$POPUP") ! cmp -s "$wanted" "$target" || [ ! -x "$target" ] ;;
+        *) ! cmp -s "$wanted" "$target" ;;
+    esac
+}
+
+write_files() {
+    local i target
+    for i in "${!FILES[@]}"; do
+        file_differs "$i" || continue
+        target=${FILES[$i]}
+        backup "$target"
+        mkdir -p "$(dirname "$target")"
+        cat "$(wanted_copy "$i")" >"$target"
+    done
+    chmod +x "$POPUP"
+}
+
+# ------------------------------------------------------------------------------------------------------------ KDE settings
+
+# English (US) only: with a second KDE layout both KDE and Fcitx5 would switch.
+readonly KDE_LAYOUT=(Use=true LayoutList=us VariantList= DisplayNames=)
+
+layout_value() { kreadconfig6 --file kxkbrc --group Layout --key "$1"; }
+
+layout_differs() {
+    local pair
+    for pair in "${KDE_LAYOUT[@]}"; do
+        [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] || return 0
+    done
+    return 1
+}
+
+write_layout() {
+    local pair
+    layout_differs || return 0
+    backup "$CFG/kxkbrc"
+    for pair in "${KDE_LAYOUT[@]}"; do
+        [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] ||
+            kwriteconfig6 --file kxkbrc --group Layout --key "${pair%%=*}" "${pair#*=}"
+    done
+    dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig 2>/dev/null || true
+}
+
+selected_entry() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
+
+is_fcitx_entry() { case ${1,,} in *fcitx*) true ;; *) false ;; esac; }
+
+select_entry() { # entry or nothing; a running KWin starts or stops the input method at once
+    [ "$(selected_entry)" != "$1" ] || return 0
+    backup "$CFG/kwinrc"
+    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$1" 2>/dev/null || true
+    # without a session bus the notification may fail
+    [ "$(selected_entry)" = "$1" ] || kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$1"
+}
+
+# ------------------------------------------------------------------------------------------------------- stop and start
+
+# Fcitx5 writes its profile when it ends, so it must not run while its files change. KWin starts and stops it.
+stop_fcitx() {
+    # The popup service asks Fcitx5 for the layout.
+    systemctl --user stop fcitx5-layout-osd.service 2>/dev/null || true
+    if is_fcitx_entry "$(selected_entry)"; then select_entry ""; fi
+    if kwin_runs; then wait_for 10 fcitx_stopped || true; fi
+    kill_fcitx
+}
+fcitx_stopped() { ! fcitx_runs; }
+kill_fcitx() { # one that KWin did not start
+    fcitx_runs || return 0
+    pkill -u "$(id -u)" -x fcitx5 || true
+    wait_for 5 fcitx_stopped || die "Fcitx5 does not stop. Log out, log in and start this script again."
+}
+
+wait_for() { # seconds, command
+    local i
+    for ((i = $1 * 4; i > 0; i--)); do
+        "$2" && return 0
+        sleep 0.25
+    done
+    return 1
+}
+
+# However the script ends after the installation, Fcitx5 is selected: without it there is no Russian layout.
+finish() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    if [ "$status" -ne 0 ] && [ -n "${ENTRY:-}" ]; then
+        select_entry "$ENTRY" || true
+        printf '\nError: the script stopped before the end. Fcitx5 is selected as the input method; run the script again.\n' >&2 || true
+        [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
+    fi
+    rm -rf "$STAGE"
+    exit "$status"
+}
+
+# -------------------------------------------------------------------------------------------------- the popup user service
+
+service_differs() { ! [ "$WANTS" -ef "$UNIT" ]; }
+
+# The link is what "systemctl --user enable" makes; made by hand it also works without a user service manager.
+enable_service() {
+    if service_differs; then
+        mkdir -p "$(dirname "$WANTS")"
+        ln -sfn "$UNIT" "$WANTS"
+    fi
+    systemctl --user daemon-reload 2>/dev/null || true
+}
+
+start_service() {
+    ! systemctl --user -q is-active graphical-session.target 2>/dev/null ||
+        systemctl --user restart fcitx5-layout-osd.service 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------------------------------------- the wanted files
+
+collect_files() {
+    local icons=$DATA/icons/hicolor/scalable/apps methods=$DATA/fcitx5/inputmethod
+
+    wanted_file "$CFG/fcitx5/profile" <<'EOF'
 [Groups/0]
 # Group Name
 Name="Группа 1"
@@ -103,10 +259,7 @@ Layout=
 0="Группа 1"
 EOF
 
-# ------------------------------- 5. Fcitx5 hotkeys and no popup near the field
-step "5/8 Fcitx5: hotkeys, one layout for all windows, no popup at the cursor"
-backup "$CFG/fcitx5/config"
-cat > "$CFG/fcitx5/config" <<'EOF'
+    wanted_file "$CFG/fcitx5/config" <<'EOF'
 [Hotkey]
 # Trigger keys also switch between the input methods of the group
 EnumerateWithTriggerKeys=True
@@ -128,14 +281,7 @@ showInputMethodInformationWhenFocusIn=False
 ShareInputState=All
 EOF
 
-# ----------------------------------------------------------- 6. tray flags
-step "6/8 Flags in the tray"
-ICONS="$DATA/icons/hicolor/scalable/apps"
-IMDIR="$DATA/fcitx5/inputmethod"
-mkdir -p "$ICONS" "$IMDIR"
-backup "$ICONS/punto-flag-ru.svg" "$ICONS/punto-flag-us.svg" "$IMDIR/keyboard-us.conf" "$IMDIR/keyboard-ru.conf"
-
-cat > "$ICONS/punto-flag-ru.svg" <<'EOF'
+    wanted_file "$icons/punto-flag-ru.svg" <<'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <clipPath id="c"><rect x="1" y="5" width="22" height="14" rx="1.5"/></clipPath>
   <g clip-path="url(#c)">
@@ -147,7 +293,7 @@ cat > "$ICONS/punto-flag-ru.svg" <<'EOF'
 </svg>
 EOF
 
-cat > "$ICONS/punto-flag-us.svg" <<'EOF'
+    wanted_file "$icons/punto-flag-us.svg" <<'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <clipPath id="c"><rect x="1" y="5" width="22" height="14" rx="1.5"/></clipPath>
   <g clip-path="url(#c)">
@@ -171,7 +317,7 @@ cat > "$ICONS/punto-flag-us.svg" <<'EOF'
 </svg>
 EOF
 
-cat > "$IMDIR/keyboard-us.conf" <<'EOF'
+    wanted_file "$methods/keyboard-us.conf" <<'EOF'
 [InputMethod]
 Name=English (US)
 Name[ru]=Английская (США)
@@ -182,7 +328,7 @@ Addon=keyboard
 Configurable=True
 EOF
 
-cat > "$IMDIR/keyboard-ru.conf" <<'EOF'
+    wanted_file "$methods/keyboard-ru.conf" <<'EOF'
 [InputMethod]
 Name=Russian
 Name[ru]=Русская
@@ -193,18 +339,9 @@ Addon=keyboard
 Configurable=True
 EOF
 
-gtk-update-icon-cache -f -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
-
-# ------------------------------- 7. popup in the screen centre on layout switch
-# Plasma shows its layout popup only when KDE itself switches the layout. With Fcitx5 the KDE
-# layout never changes, so a small user service watches Fcitx5 and asks Plasma for the same popup.
-step "7/8 Popup in the screen centre on layout switch"
-BIN="$HOME/.local/bin"
-UNITS="$CFG/systemd/user"
-mkdir -p "$BIN" "$UNITS"
-backup "$BIN/fcitx5-layout-osd" "$UNITS/fcitx5-layout-osd.service"
-
-cat > "$BIN/fcitx5-layout-osd" <<'EOF'
+    # Plasma shows its layout popup only when KDE itself switches the layout. With Fcitx5 the KDE layout never changes, so a
+    # small user service watches Fcitx5 and asks Plasma for the same popup.
+    wanted_file "$POPUP" <<'EOF'
 #!/usr/bin/env bash
 # Shows the Plasma layout popup in the screen centre when Fcitx5 switches the keyboard layout,
 # like Plasma does on its own layout switch. Started by fcitx5-layout-osd.service.
@@ -221,8 +358,8 @@ label() {
     sed 's/^\["[^"]*","//; s/"$//'
 }
 show() {
-  gdbus call --session --dest org.kde.plasmashell --object-path /org/kde/osdService \
-    --method org.kde.osdService.kbdLayoutChanged "$1" >/dev/null 2>&1
+  busctl --user --auto-start=no call org.kde.plasmashell /org/kde/osdService \
+    org.kde.osdService kbdLayoutChanged s "$1" >/dev/null 2>&1
 }
 
 last="$(current)"
@@ -240,9 +377,8 @@ while read -r line; do
   show "${name:-$im}"
 done
 EOF
-chmod +x "$BIN/fcitx5-layout-osd"
 
-cat > "$UNITS/fcitx5-layout-osd.service" <<'EOF'
+    wanted_file "$UNIT" <<'EOF'
 [Unit]
 Description=Plasma popup on Fcitx5 keyboard layout switch
 PartOf=graphical-session.target
@@ -257,23 +393,81 @@ RestartSec=3
 WantedBy=graphical-session.target
 EOF
 
-systemctl --user daemon-reload
-systemctl --user enable fcitx5-layout-osd.service >/dev/null 2>&1   # started after Fcitx5, in step 8
+}
 
-# ------------------------------------------- 8. start Fcitx5 through KWin
-step "8/8 Starting Fcitx5 (KWin input method: $TARGET_IM)"
-kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$TARGET_IM"
-for _ in $(seq 1 20); do pgrep -x fcitx5 >/dev/null && break; sleep 0.5; done
-systemctl --user restart fcitx5-layout-osd.service 2>/dev/null || echo "  (the popup service starts at the next login)"
+# ----------------------------------------------------------------------------------------------------------------- the run
 
-echo
-if pgrep -x fcitx5 >/dev/null; then
-  echo "Done. Fcitx5 is running."
-else
-  echo "Done, but Fcitx5 is not running yet: log out and log in again."
-fi
-[ -d "$BACKUP" ] && echo "Previous files are saved in: $BACKUP"
-echo "Check: click into a text field (e.g. Kate) and press Super+Space -"
-echo "the layout and the flag in the tray change, the layout name pops up in the screen centre,"
-echo "nothing pops up at the cursor."
+anything_differs() {
+    local i
+    ! is_fcitx_entry "$(selected_entry)" || layout_differs || service_differs || extra_differs && return 0
+    for i in "${!FILES[@]}"; do
+        ! file_differs "$i" || return 0
+    done
+    return 1
+}
+
+final_message() {
+    echo
+    if fcitx_runs_under_kwin || { fcitx_runs && ! kwin_runs; }; then
+        echo "$1 Fcitx5 is running."
+        echo "Check: click into a text field (for example in Kate) and press Super+Space or Control+Space. The layout and the"
+        echo "flag in the tray change, and the layout name appears in the screen centre."
+        echo "Programs that were already open may need a restart."
+    else
+        echo "$1 Now log out and log in again: Fcitx5 starts with the Plasma session."
+    fi
+    if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
+    echo "Punto itself is a separate package: $DOWNLOADS"
+}
+
+main() {
+    check_system
+    check_common
+    check_variables
+    extra_warnings
+
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
+    CFG=${XDG_CONFIG_HOME:-$HOME/.config}
+    DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+    BACKUP=$HOME/.config/fcitx5-setup-backup-$(date +%Y%m%d-%H%M%S)
+    POPUP=$HOME/.local/bin/fcitx5-layout-osd
+    UNIT=$CFG/systemd/user/fcitx5-layout-osd.service
+    WANTS=$CFG/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service
+
+    step "Installing packages: ${PACKAGES[*]}"
+    install_packages
+
+    # An entry of Fcitx5 that the user selected stays.
+    local entry
+    entry=$(selected_entry)
+    is_fcitx_entry "$entry" || entry=$STD_ENTRY
+    STAGE=$(mktemp -d)
+    ENTRY=$entry
+    trap finish EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    step "Comparing the settings"
+    collect_files
+    if ! anything_differs; then
+        final_message "Everything is set up already, nothing was changed."
+        return
+    fi
+
+    step "Stopping Fcitx5"
+    stop_fcitx
+
+    step "Writing the settings"
+    write_layout
+    write_files
+    enable_service
+    extra_setup
+
+    step "Starting Fcitx5"
+    kill_fcitx      # a program may have started it over D-Bus in the meantime
+    select_entry "$ENTRY"
+    if kwin_runs; then wait_for 10 fcitx_runs || true; fi
+    start_service
+    final_message "Done."
 }
