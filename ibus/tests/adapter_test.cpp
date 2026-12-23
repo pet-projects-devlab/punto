@@ -178,7 +178,7 @@ TEST_CASE("Keys typed right after the hotkey follow its text") {
     CHECK(f.adapter.key(f.engine, press(kPause)));
     CHECK(f.adapter.key(f.engine, press('x', "x")));
     CHECK(f.host.take() == Lines{"backspace 6"});
-    CHECK(f.finish() == Lines{"commit привет", "key x"});
+    CHECK(f.finish() == Lines{"commit приветx"});
 }
 
 TEST_CASE("Way of erasing follows the field") {
@@ -439,7 +439,7 @@ TEST_CASE("Layout switch follows the text") {
         f.hotkey();
         CHECK(f.host.take() == Lines{"backspace 7"});
         CHECK(f.adapter.key(f.engine, press('x', "x")));
-        CHECK(f.finish() == Lines{"commit ghbdtnj", "key x", "switch us"});
+        CHECK(f.finish() == Lines{"commit ghbdtnjx", "switch us"});
     }
 }
 
@@ -1070,7 +1070,7 @@ TEST_CASE("Keys pressed before the answer follow the action") {
         CHECK_FALSE(f.tap('z', "z"));
         CHECK(f.host.take().empty());
         f.answer("ghbdtn");
-        CHECK(f.finish() == Lines{"commit привет", "key  ", "release  ", "key z", "release z", "switch ru"});
+        CHECK(f.finish() == Lines{"commit привет z", "switch ru"});
     }
     SECTION("a hotkey among them starts the next action") {
         Hotkeys hotkeys;
@@ -1086,7 +1086,7 @@ TEST_CASE("Keys pressed before the answer follow the action") {
         f.finish_switch();
         CHECK(f.host.take() == Lines{"read 3"});
         f.answer("");
-        CHECK(f.host.take() == Lines{"key x", "release x", "key y", "release y"});
+        CHECK(f.host.take() == Lines{"commit xy"});
     }
     SECTION("the hotkey pressed twice converts and restores") {
         CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
@@ -1110,7 +1110,7 @@ TEST_CASE("Keys pressed before the answer follow the action") {
         f.type("x");
         f.answer("");
         f.undo_time();
-        CHECK(f.finish() == Lines{"read 2", "key x", "release x"});
+        CHECK(f.finish() == Lines{"read 2", "commit x"});
     }
 }
 
@@ -1144,8 +1144,14 @@ TEST_CASE("Events that cancel an action") {
     f.action();
     f.type("x");
     CHECK(f.host.take() == Lines{"read 1"});
-    Lines output{"key x", "release x"};
-    SECTION("shortcut") { CHECK(f.tap('c', "", key_state::kControl)); }
+    Lines output{"commit x"};
+    SECTION("shortcut") {
+        // The letter goes out before the shortcut passes.
+        CHECK_FALSE(f.adapter.key(f.engine, press('c', "", key_state::kControl)));
+        CHECK(f.host.take() == output);
+        CHECK_FALSE(f.adapter.key(f.engine, release('c', "", key_state::kControl)));
+        output.clear();
+    }
     SECTION("reset") { f.adapter.reset(); }
     SECTION("settings") { f.adapter.configure({}, {}); }
     SECTION("the extension leaves") { f.adapter.extension_gone(); }
@@ -1168,7 +1174,7 @@ TEST_CASE("Missing answer is refused") {
     f.type("x");
     CHECK(f.host.answer_limit);
     f.adapter.answer_expired();
-    CHECK(f.finish() == Lines{"read 1", "refuse no-answer", "key x", "release x"});
+    CHECK(f.finish() == Lines{"read 1", "refuse no-answer", "commit x"});
 }
 
 TEST_CASE("Primary selection is used once") {

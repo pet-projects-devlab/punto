@@ -15,6 +15,7 @@ constexpr std::uint32_t kControlL = 0xFFE3;
 constexpr std::uint32_t kSuperL = 0xFFEB;
 constexpr std::uint32_t kShiftL = 0xFFE1;
 constexpr std::uint32_t kTab = 0xFF09;
+constexpr std::uint32_t kReturn = 0xFF0D;
 
 // A queue with a focused field and the host that carries out its output.
 struct Fixture {
@@ -23,11 +24,17 @@ struct Fixture {
 
     explicit Fixture(EraseWay way = EraseWay::BackSpaces) { queue.focus_in(way); }
 
+    // As the adapter does at the end of an event.
+    void report(const punto::Report& report) {
+        queue.reported(report);
+        queue.flush();
+    }
+    void report(const std::string& text) { report(at_end(text)); }
     void replace(std::size_t count, const std::string& text) {
         queue.erase(count, 30ms);
         queue.commit(text);
+        queue.flush();
     }
-    void report(const std::string& text) { queue.reported(at_end(text)); }
     // Lets the wait end when it is as long as expected.
     bool wait_of(std::chrono::milliseconds expected) {
         if (host.wait != expected) {
@@ -36,6 +43,7 @@ struct Fixture {
         host.time += expected;
         host.wait.reset();
         queue.wait_expired();
+        queue.flush();
         return true;
     }
     // The field loses the focus while a replacement waits and returns after `away` with `text`.
@@ -75,13 +83,13 @@ TEST_CASE("Text waits for the confirmed erasing") {
         CHECK(f.host.take() == Lines{"commit при"});
     }
     SECTION("text behind the cursor stays") {
-        f.queue.reported({"ghb end", 3, 3});
+        f.report(punto::Report{"ghb end", 3, 3});
         f.replace(3, "при");
         f.host.take();
-        f.queue.reported({" end", 4, 4});
-        f.queue.reported({" end", 0, 4});  // selected
+        f.report(punto::Report{" end", 4, 4});
+        f.report(punto::Report{" end", 0, 4});  // selected
         CHECK(f.host.take().empty());
-        f.queue.reported({" end", 0, 0});
+        f.report(punto::Report{" end", 0, 0});
         CHECK(f.host.take() == Lines{"commit при"});
     }
 }
@@ -109,6 +117,7 @@ TEST_CASE("Application that never confirms gets the text after the limit") {
     SECTION("a late confirmation changes nothing") {
         f.report("");
         f.queue.wait_expired();
+        f.queue.flush();
         CHECK(f.host.take().empty());
     }
 }
@@ -133,7 +142,7 @@ TEST_CASE("Long erasing is sent in portions") {
         CHECK(f.host.take() == Lines{"backspace 20"});
         CHECK(f.wait_of(250ms));
     }
-    CHECK(f.host.take() == Lines{"commit привет", "key x"});
+    CHECK(f.host.take() == Lines{"commit приветx"});
     CHECK(f.queue.idle());
 }
 
@@ -164,36 +173,80 @@ TEST_CASE("Keys pressed during the wait follow the text") {
     CHECK_FALSE(f.queue.hold(press('z', "z")));
     f.replace(6, "привет");
     f.host.take();
-    Lines expected{"commit привет"};
+    std::string expected = "commit привет";
+    bool released = true;
 
-    SECTION("presses and releases in their order") {
+    SECTION("characters join the text") {
         for (const auto& key : {press(kShiftL), press('A', "A", key_state::kShift),
                                 release('A', "A", key_state::kShift), release(kShiftL), press('b', "b"),
                                 release('b', "b")}) {
             CHECK(f.queue.hold(key));
         }
-        for (const char* line : {"key ffe1", "key A", "release A", "release ffe1", "key b", "release b"}) {
-            expected.emplace_back(line);
-        }
+        expected += "Ab";
     }
     SECTION("every press of a held key") {
         for (int i = 0; i < 3; ++i) {
             CHECK(f.queue.hold(press('a', "a")));
-            expected.emplace_back("key a");
         }
+        expected += "aaa";
+        released = false;
     }
     SECTION("the release of a held key stays behind its press, also with Ctrl") {
         CHECK(f.queue.hold(press('a', "a")));
         CHECK(f.queue.hold(release('a', "a", key_state::kControl)));
-        expected.insert(expected.end(), {"key a", "release a"});
+        expected += "a";
     }
     SECTION("a release whose press passed before the wait passes, too") {
         CHECK_FALSE(f.queue.hold(release('z', "z")));
     }
     CHECK(f.host.take().empty());
     f.report("");
-    CHECK(f.host.take() == expected);
-    CHECK_FALSE(f.queue.hold(press('c', "c")));
+    CHECK(f.host.take() == Lines{expected});
+    // The application never saw a press that went out as text.
+    CHECK(f.queue.hold(release('a', "a")) == !released);
+    CHECK_FALSE(f.queue.hold(press('a', "a")));
+    CHECK_FALSE(f.queue.hold(release('a', "a")));
+    CHECK(f.host.take().empty());
+}
+
+TEST_CASE("Keys after Enter follow as keys") {
+    Fixture f;
+    f.report("ghbdtn");
+    f.replace(6, "привет");
+    f.host.take();
+    for (const auto& key : {press('a', "a"), release('a', "a"), press(kReturn), release(kReturn), press('b', "b"),
+                            release('b', "b"), press(kShiftL), press('C', "C", key_state::kShift),
+                            release('C', "C", key_state::kShift), release(kShiftL, "", key_state::kShift)}) {
+        CHECK(f.queue.hold(key));
+    }
+    f.report("");
+    CHECK(f.host.take() == Lines{"commit приветa", "key ff0d", "release ff0d", "key b", "release b", "key C",
+                                 "release C"});
+    CHECK(f.host.states == std::vector<std::uint32_t>{0, key_state::kRelease, 0, key_state::kRelease, key_state::kShift,
+                                                    key_state::kShift | key_state::kRelease});
+
+    SECTION("until nothing is held any more") {
+        f.report("ghbdtn");
+        f.replace(6, "привет");
+        CHECK(f.queue.hold(press('a', "a")));
+        f.host.take();
+        f.report("");
+        CHECK(f.host.take() == Lines{"commit приветa"});
+    }
+}
+
+TEST_CASE("Joined text keeps the size limit") {
+    const std::string text(3899, 'f');
+    Fixture f;
+    f.report("ghbdtn");
+    f.replace(6, text);
+    f.host.take();
+    for (const char* letter : {"a", "b"}) {
+        CHECK(f.queue.hold(press(static_cast<unsigned char>(*letter), letter)));
+        CHECK(f.queue.hold(release(static_cast<unsigned char>(*letter), letter)));
+    }
+    f.report("");
+    CHECK(f.host.take() == Lines{"commit " + text + "a", "key b", "release b"});
 }
 
 TEST_CASE("Shortcuts pass during the wait") {
@@ -273,7 +326,7 @@ TEST_CASE("Kept text does not reach another field") {
     }
     SECTION("nor one with the cursor elsewhere") {
         f.queue.focus_in(EraseWay::BackSpaces);
-        f.queue.reported({"ab ", 1, 1});
+        f.report(punto::Report{"ab ", 1, 1});
         CHECK(f.host.take().empty());
     }
 }
@@ -330,14 +383,14 @@ TEST_CASE("Focus lost between portions puts the erased text back") {
         return punto::Report{text + " end", letters + 3, letters + 3};
     };
     Fixture f;
-    f.queue.reported(field(60));
+    f.report(field(60));
     f.replace(60, "other");
     CHECK(f.queue.hold(press('x', "x")));
     f.queue.focus_out();
     f.host.take();
     f.host.time += 5s;
     f.queue.focus_in(EraseWay::BackSpaces);
-    f.queue.reported(field(10));
+    f.report(field(10));
     std::string erased;
     for (int i = 0; i < 50; ++i) {
         erased += "ы";

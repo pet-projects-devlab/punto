@@ -26,11 +26,13 @@ public:
     bool attached = false;
     std::uint32_t request = 0;  // the latest one for the primary selection
     std::string separator = ".";
+    std::vector<std::uint32_t> states;  // of the key events
 
     void commit(const std::string& text) override { log.push_back("commit " + text); }
     void backspaces(std::size_t count) override { log.push_back("backspace " + std::to_string(count)); }
     void delete_before(std::size_t count) override { log.push_back("delete " + std::to_string(count)); }
     void send_key(const RawKey& key) override {
+        states.push_back(key.state);
         log.push_back((key.released() ? "release " : "key ") + (key.text.empty() ? hex(key.keyval) : key.text));
     }
     void start_wait(std::chrono::milliseconds delay) override { wait = delay; }

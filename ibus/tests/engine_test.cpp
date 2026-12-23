@@ -95,6 +95,7 @@ TEST_CASE("Keys pressed during the wait follow the text") {
     CHECK_FALSE(client.tap(IBUS_KEY_b));
     CHECK(client.text == "ghbdtn");
     CHECK(run_until([&] { return client.text == "приветAb"; }));
+    CHECK(client.commits() == std::vector<std::string>{"приветAb"});
 }
 
 TEST_CASE("Wayland applications are never asked to delete text") {

@@ -86,6 +86,8 @@ public:
     [[nodiscard]] bool hold(const RawKey& key);
     void reported(const Report& report);
     void wait_expired();
+    // Sends the text collected so far.
+    void flush() {}
     // While on, no replacement starts.
     void pause(bool on);
     // Nothing waits.
