@@ -1310,6 +1310,33 @@ TEST_CASE("Key press cancels a waiting undo") {
     }
 }
 
+TEST_CASE("Key of both hotkeys cancels a waiting undo") {
+    std::vector<std::string> events;
+    std::string before;
+    std::string im;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             fcitx::RawConfig config;
+             config.setValueByPath("ConvertKeys/0", "Shift+F12");
+             config.setValueByPath("ConvertSelectionKeys/0", "Shift+Pause");
+             config.setValueByPath("ConvertSelectionKeys/1", "Shift+F12");
+             instance.addonManager().addon("punto")->setConfig(config);
+             convert_selection(field, "ghbdtn");
+             before = field.im();
+             field.hold(FcitxKey_Shift_L);
+             field.press(with_modifier(FcitxKey_Shift_L, FcitxKey_Pause));
+             field.press(with_modifier(FcitxKey_Shift_L, FcitxKey_F12));
+             field.release(FcitxKey_Shift_L);
+         },
+         [](fcitx::Instance&, Field&) {},
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             im = field.im();
+         }});
+    CHECK(before == "keyboard-ru");
+    CHECK(events.empty());
+    CHECK(im == "keyboard-us");
+}
+
 TEST_CASE("Focus change cancels a waiting undo") {
     std::vector<std::string> events;
     run({[&](fcitx::Instance&, Field& field) {
