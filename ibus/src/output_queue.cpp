@@ -12,6 +12,8 @@ using namespace std::chrono_literals;
 // How long the text waits for a field that reports its text to confirm the erasing. LibreOffice Writer never
 // does; a shorter limit breaks words in applications that are busy for longer.
 constexpr std::chrono::milliseconds kConfirmLimit = 250ms;
+// How long a text is kept for the return of its field.
+constexpr std::chrono::seconds kKeepTime = 60s;
 
 // A key that is, or is pressed with, Ctrl, Alt, Super, Meta or Hyper: a shortcut, perhaps of the desktop.
 bool is_shortcut(const RawKey& key) {
@@ -58,6 +60,7 @@ void OutputQueue::focus_in(EraseWay way) {
     way_ = way;
     reports_text_ = false;
     reports_.clear();
+    key_pressed_ = false;
 }
 
 void OutputQueue::set_way(EraseWay way) {
@@ -67,10 +70,44 @@ void OutputQueue::set_way(EraseWay way) {
 void OutputQueue::focus_out() {
     focused_ = false;
     erasing_.reset();
-    entries_.clear();
     if (std::exchange(waiting_, false)) {
         sink_.stop_wait();
+        keep_text();
     }
+    entries_.clear();
+}
+
+void OutputQueue::keep_text() {
+    const auto& started = std::get<Replacement>(entries_.front());
+    // Typing raises the cursor and erasing lowers it: the report with the largest cursor is the whole text.
+    const Report* whole = nullptr;
+    for (const auto& report : reports_) {
+        if (without_erased(report, started.erasing.count) && (whole == nullptr || report.cursor >= whole->cursor)) {
+            whole = &report;
+        }
+    }
+    if (whole == nullptr) {
+        return;
+    }
+    Kept kept{started.text, *without_erased(*whole, started.erasing.count), sink_.now()};
+    if (kept.expected.text.empty()) {
+        return;  // any empty field would match
+    }
+    bool other_replacement = false;
+    for (auto entry = entries_.begin() + 1; entry != entries_.end(); ++entry) {
+        if (const auto* key = std::get_if<RawKey>(&*entry)) {
+            const bool printable = !key->text.empty() && static_cast<unsigned char>(key->text[0]) >= 0x20 &&
+                                   key->text[0] != 0x7F;
+            if (!key->released() && printable) {
+                kept.text += key->text;
+            }
+        } else if (std::holds_alternative<Replacement>(*entry)) {
+            other_replacement = true;
+        } else if (!other_replacement) {
+            kept.text += std::get<std::string>(*entry);  // the next piece of a long text
+        }
+    }
+    kept_ = std::move(kept);
 }
 
 void OutputQueue::erase(std::size_t count, std::chrono::milliseconds delay) {
@@ -95,6 +132,7 @@ void OutputQueue::commit(const std::string& text) {
 }
 
 bool OutputQueue::hold(const RawKey& key) {
+    key_pressed_ = key_pressed_ || !key.released();
     if (entries_.empty()) {
         return false;
     }
@@ -113,6 +151,10 @@ bool OutputQueue::hold(const RawKey& key) {
 void OutputQueue::reported(const Report& report) {
     if (!focused_) {
         return;
+    }
+    // The context the fields share may repeat the text of the previous one first.
+    if (kept_ && !key_pressed_ && report == kept_->expected && sink_.now() - kept_->since <= kKeepTime) {
+        sink_.commit(std::exchange(kept_, std::nullopt)->text);
     }
     if (waiting_) {
         const auto count = std::get<Replacement>(entries_.front()).erasing.count;

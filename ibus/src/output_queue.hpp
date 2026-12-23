@@ -98,6 +98,15 @@ private:
     };
     using Entry = std::variant<Replacement, std::string, RawKey>;
 
+    // The text of a started replacement whose field lost the focus.
+    struct Kept {
+        std::string text;
+        Report expected;  // what the field reports when it comes back
+        std::chrono::steady_clock::time_point since;
+    };
+
+    // Keeps the text of the first entry, a started replacement.
+    void keep_text();
     // Sends the entries in their order, up to a replacement that has to wait.
     void send();
 
@@ -116,6 +125,9 @@ private:
     bool reports_text_ = false;
     // The last report before the queue had something to send, and all since then.
     std::vector<Report> reports_;
+    std::optional<Kept> kept_;
+    // A key was pressed in the field since it got the focus.
+    bool key_pressed_ = false;
 };
 
 }  // namespace punto::ibus
