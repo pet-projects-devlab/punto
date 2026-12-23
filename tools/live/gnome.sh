@@ -1,0 +1,64 @@
+#!/bin/bash
+# Live checks of the IBus engine in a GNOME session on another machine, normally a VM: the checks type into the
+# focused window there and restart its session.
+#
+# PUNTO_GNOME_SSH is the command that reaches the machine, e.g. "ssh user@vm". Needed there: sudo without
+# password, automatic login, cmake, ninja, g++, libibus-1.0-dev, python3-evdev, and a user that may write to
+# /dev/uinput.
+#
+# Usage, from the checkout root:
+#   tools/live/gnome.sh install           build HEAD there, install it to /usr, set both sources, restart the session
+#   tools/live/gnome.sh check [part...]   run checks (default: all); the parts are listed in gnome-check.py
+#   tools/live/gnome.sh sessions [count]  restart the session `count` times (5) and type a word after each start
+set -euo pipefail
+
+read -ra remote <<<"${PUNTO_GNOME_SSH:?the ssh command that reaches the GNOME machine}"
+on_vm() { "${remote[@]}" "$@"; }
+
+# Commands started over ssh do not have the environment of the graphical session.
+in_session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+while read -r line; do case $line in WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_*=*|*_IM_MODULE=*|XMODIFIERS=*)
+export "$line";; esac; done < <(systemctl --user show-environment)'
+
+restart_session() {
+    on_vm 'old=$(pgrep -xo gnome-shell || true); sudo systemctl restart gdm
+for _ in $(seq 60); do
+    new=$(pgrep -xo -u "$(id -u)" gnome-shell || true)
+    [ -n "$new" ] && [ "$new" != "$old" ] && pgrep -x ibus-daemon >/dev/null && sleep 5 && exit 0
+    sleep 0.5
+done
+echo "the session did not start" >&2; exit 1'
+}
+
+case ${1:-} in
+    install)
+        # Without the line ending conversion of a checkout on Windows.
+        git -c core.autocrlf=false archive HEAD | on_vm 'rm -rf ~/punto-src && mkdir ~/punto-src && tar -x -C ~/punto-src
+cd ~/punto-src
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DPUNTO_IBUS=ON -DPUNTO_FCITX5=OFF -DBUILD_TESTING=OFF >/dev/null
+cmake --build build >/dev/null
+sudo cmake --install build
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
+        on_vm "$in_session
+gsettings set org.gnome.desktop.input-sources sources \"[('ibus', 'punto-us'), ('ibus', 'punto-ru')]\""
+        restart_session
+        ;;
+    check)
+        shift
+        on_vm 'cat >/tmp/gnome-check.py' <"$(dirname "$0")/gnome-check.py"
+        on_vm "$in_session
+python3 /tmp/gnome-check.py $*"
+        ;;
+    sessions)
+        on_vm 'cat >/tmp/gnome-check.py' <"$(dirname "$0")/gnome-check.py"
+        for _ in $(seq "${2:-5}"); do
+            restart_session
+            on_vm "$in_session
+python3 /tmp/gnome-check.py first"
+        done
+        ;;
+    *)
+        sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2
+        exit 2
+        ;;
+esac
