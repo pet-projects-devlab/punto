@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # $2 is the version that was configured before.
+    if [ -n "$2" ]; then
+        echo "punto-gnome: log out and in again to use the new version."
+    else
+        echo "punto-gnome: run punto-gnome-setup as your own user (without sudo), then log out and in again."
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

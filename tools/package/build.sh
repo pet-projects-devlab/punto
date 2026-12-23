@@ -590,7 +590,7 @@ gnome_setup_checks() {
 
     as_user punto-gnome-setup --foo > /tmp/setup.out 2> /tmp/setup.err
     status=$?
-    [[ $status -ne 0 && -s /tmp/setup.err && ! -s /tmp/setup.out ]] || problem+=" [--foo: exit code $status]"
+    [[ $status -ne 0 && ! -s /tmp/setup.out ]] && grep -q "^Usage: " /tmp/setup.err || problem+=" [--foo: exit code $status]"
     mkdir /tmp/root-home
     env HOME=/tmp/root-home XDG_CONFIG_HOME=/tmp/root-home GSETTINGS_BACKEND=keyfile \
         punto-gnome-setup > /tmp/setup.out 2> /tmp/setup.err

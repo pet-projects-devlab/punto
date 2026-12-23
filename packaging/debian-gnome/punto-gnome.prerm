@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ]; then
+    echo "punto-gnome: if Punto is still among your input sources, add English and Russian again in Settings > Keyboard before you log out."
+fi
+
+#DEBHELPER#
+
+exit 0

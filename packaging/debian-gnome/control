@@ -23,6 +23,7 @@ Depends: ${shlibs:Depends},
          ibus (>= 1.5.29),
          gnome-shell (>= 46~),
          gnome-shell (<< 47~),
+         gjs,
          dconf-gsettings-backend | gsettings-backend
 Description: Converts text typed in the wrong keyboard layout, for GNOME
  Punto converts the last word or the selected text typed in the wrong keyboard
