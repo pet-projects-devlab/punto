@@ -152,6 +152,19 @@ test('Setup reports extensions turned off', () => withAccount(account => {
     equal(account.state(), ["[('ibus', 'punto-us'), ('ibus', 'punto-ru')]", `['${PUNTO}']`, '@as []', 'true'], 'settings');
 }));
 
+test('Setup reports settings that were not saved', () => {
+    for (const [options, before] of [[[], "[('xkb', 'us')]"], [['--undo'], "[('ibus', 'punto-us')]"]]) {
+        withAccount(account => {
+            account.set(SOURCES, before);
+            account.call('chmod', '-R', 'a-w', account.folder);
+            const {status, out, error} = account.setup(...options);
+            equal([status, out, error.includes('could not be saved')], [1, '', true], `output with [${options}]`);
+            equal(account.get(SOURCES), before, 'sources');
+            account.call('chmod', '-R', 'u+w', account.folder);
+        });
+    }
+});
+
 // The refusal of root is checked with the installed package.
 test('Setup refuses root and unknown options', () => withAccount(account => {
     const before = account.state();
