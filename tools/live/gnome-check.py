@@ -27,6 +27,8 @@ gnome-check.py [part...]
              5 conversions with the application stopped for 400 ms at the hotkey and text typed meanwhile
   selection-long
              selections of 3800 and 4500 bytes in GNOME Text Editor and Firefox
+  selection-undo
+             1000 characters converted and restored, 5 times and once with the application stopped for 400 ms
   selection-refused
              gnome-terminal, xterm and LibreOffice Writer stay unchanged and the message appears; needs xterm
   selection-click
@@ -325,7 +327,7 @@ class Firefox(App):
     options = ()
 
     def start(self, text):
-        self.value = text
+        self.value, self.received = text, 0
         profile = HOME / 'snap/firefox/common/punto-check'
         profile.mkdir(parents=True, exist_ok=True)
         (profile / 'user.js').write_text(''.join(f'user_pref("{name}", {value});\n' for name, value in {
@@ -333,6 +335,7 @@ class Firefox(App):
             'browser.shell.checkDefaultBrowser': 'false',
             'browser.startup.homepage_override.mstone': '"ignore"',
             'browser.sessionstore.resume_from_crash': 'false',
+            'toolkit.startup.max_resumed_crashes': '-1',
             'datareporting.policy.dataSubmissionEnabled': 'false',
             'termsofuse.bypassNotification': 'true',
             'signon.rememberSignons': 'false',
@@ -346,10 +349,13 @@ class Firefox(App):
                 self.end_headers()
                 self.wfile.write(f'''<!doctype html>{app.field}<script>
 f.value = {text!r}
-f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.encode())
+let count = 0
+f.oninput = () => fetch('/' + ++count, {{method: 'POST', body: f.value}})</script>'''.encode())
 
             def do_POST(self):
-                app.value = self.rfile.read(int(self.headers['Content-Length'])).decode()
+                value, number = self.rfile.read(int(self.headers['Content-Length'])).decode(), int(self.path[1:])
+                if number > app.received:  # requests may overtake each other
+                    app.value, app.received = value, number
                 self.send_response(204)
                 self.end_headers()
 
@@ -372,8 +378,8 @@ f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.enco
 
 
 class FirefoxFullscreen(Firefox):
-    """The field begins in the corner of the screen."""
-    field = '<body style="margin:0"><textarea id=f rows=10 cols=40 autofocus style="font:40px monospace;border:0"></textarea>'
+    """The field begins 200 pixels away from the corner of the screen: a click there would open the overview."""
+    field = '<body style="margin:200px"><textarea id=f rows=10 cols=40 autofocus style="font:40px monospace;border:0"></textarea>'
     options = ('--kiosk',)
 
 
@@ -649,7 +655,7 @@ def selection_stopped():
             app.signal(signal.SIGCONT)
             time.sleep(1)
             text = app.text()
-            right += text == CONVERTED + ' x'
+            right += text in (CONVERTED + ' x', CONVERTED + ' ч')  # the switch may overtake the held key
             details.append(text)
             keyboard.chord('leftctrl', 'a')
             keyboard.chord('backspace')
@@ -675,6 +681,48 @@ def selection_long():
             report(f'{name}: {what}', text == expected.rstrip('\n'),
                    '' if text == expected else f'{len(text or "")} characters, {(text or "")[:20]!r}')
             app.close()
+
+
+def selection_undo():
+    """The longest text that is undone. Too many BackSpaces at once end a Wayland application."""
+    start, converted = 'ghbdtn yfv' * 100, 'привет нам' * 100
+
+    def arrives(expected):
+        begin = time.time()
+        while time.time() - begin < 10:
+            if app.peek() == expected:
+                return time.time() - begin
+            time.sleep(0.05)
+        return None
+
+    for name, app_class, count in ((*APPS['editor'], 5), (*APPS['firefox'], 5), (*APPS['xwayland'], 1)):
+        app = app_class(start)
+        right, details = 0, []
+        for stopped in [0] * count + [0.4]:
+            keyboard.chord('leftctrl', 'a')
+            time.sleep(0.3)
+            keyboard.chord('leftshift', 'pause')
+            was_converted = arrives(converted) is not None
+            time.sleep(0.6)
+            keyboard.chord('leftshift', 'pause')
+            if stopped:
+                time.sleep(0.05)
+                app.signal(signal.SIGSTOP)
+                time.sleep(stopped)
+                app.signal(signal.SIGCONT)
+            took = arrives(start) if was_converted else None
+            if stopped:
+                report(f'{name}, stopped for 400 ms: 1000 characters restored', took is not None)
+                break
+            right += took is not None
+            details.append('no' if took is None else f'{took:.1f} s')
+            if took is None:
+                break
+            time.sleep(0.3)
+        report(f'{name}: {right} of {count} times 1000 characters restored', right == count, ', '.join(details))
+        if right == count:
+            print(f'      after {", ".join(details)}', flush=True)
+        app.close()
 
 
 REFUSAL = 'Punto cannot change selected text in this program'
@@ -725,18 +773,19 @@ def selection_click():
     pointer = Pointer()
     _, size = find_in_shell('')
     # A line of the field is about 47 pixels high, a letter 24 wide.
-    app = FirefoxFullscreen(f'{WORD}\\n\\nab')
-    app.value = f'{WORD}\n\nab'
+    app = FirefoxFullscreen(f'{WORD}\n\nab')
     unchanged = 0
+    pointer.click_at(500, 318, size)
+    subprocess.run(['shot', '/tmp/click.png'], check=False)
     for _ in range(5):
-        pointer.click_at(60, 24, size, 2)
+        pointer.click_at(260, 224, size, 2)
         time.sleep(0.7)
-        pointer.click_at(300, 118, size)
+        pointer.click_at(500, 318, size)
         time.sleep(0.7)
         shift_pause()
         unchanged += app.peek() == f'{WORD}\n\nab' and layout() == 'punto-us'
     report(f'Firefox, click elsewhere after a double click: unchanged {unchanged} of 5', unchanged == 5, repr(app.value))
-    pointer.click_at(60, 24, size, 2)
+    pointer.click_at(260, 224, size, 2)
     time.sleep(0.7)
     shift_pause()
     expect('Firefox, double click alone: converted', app.peek(), f'{CONVERTED}\n\nab')
@@ -895,6 +944,7 @@ PARTS = {
     'actions': actions,
     'selection-stopped': selection_stopped,
     'selection-long': selection_long,
+    'selection-undo': selection_undo,
     'selection-refused': selection_refused,
     'selection-click': selection_click,
     'selection-focus': selection_focus,
