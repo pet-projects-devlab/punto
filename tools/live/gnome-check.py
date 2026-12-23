@@ -1013,6 +1013,10 @@ def settings_window():
     report('Settings: the reset button restores the default and goes away',
            setting('invert-case') == "['<Alt>Pause']" and window.shows('Alt+Pause')
            and not window.find('Reset to default', action=inverted), setting('invert-case'))
+    window.press(inverted, 'list item')
+    window.press('Remove Alt+Pause')
+    report('Settings: the action shows Off after its only hotkey was deleted',
+           setting('invert-case') == '@as []' and window.shows('Off'), setting('invert-case'))
     window.close()
 
     app = Editor()
