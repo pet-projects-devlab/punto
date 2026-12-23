@@ -349,6 +349,7 @@ class Firefox(App):
             'signon.rememberSignons': 'false',
         }.items()))
         app = self
+        lock = threading.Lock()
 
         class Page(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -362,15 +363,17 @@ f.oninput = () => fetch('/' + ++count, {{method: 'POST', body: f.value}})</scrip
 
             def do_POST(self):
                 value, number = self.rfile.read(int(self.headers['Content-Length'])).decode(), int(self.path[1:])
-                if number > app.received:  # requests may overtake each other
-                    app.value, app.received = value, number
+                with lock:
+                    if number > app.received:  # requests may overtake each other
+                        app.value, app.received = value, number
                 self.send_response(204)
                 self.end_headers()
 
             def log_message(self, *_):
                 pass
 
-        self.server = http.server.HTTPServer(('127.0.0.1', 0), Page)
+        # With one thread, a connection that Firefox opens ahead and leaves idle holds up all reports for seconds.
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Page)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.run('firefox', '--profile', str(profile), '--new-instance', *self.options,
                  f'http://127.0.0.1:{self.server.server_port}/')
