@@ -3,7 +3,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(IBUS REQUIRED IMPORTED_TARGET ibus-1.0>=1.5.29 gio-2.0)
 
 # Everything that needs no IBus: unit-tested with fakes.
-add_library(punto_ibus_lib STATIC src/adapter.cpp src/output_queue.cpp)
+add_library(punto_ibus_lib STATIC src/adapter.cpp src/hotkeys.cpp src/output_queue.cpp)
 target_include_directories(punto_ibus_lib PUBLIC src)
 target_link_libraries(punto_ibus_lib PUBLIC punto::core PRIVATE punto_warnings)
 

@@ -1,7 +1,7 @@
 find_package(Catch2 3 REQUIRED)
 include(Catch)
 
-add_executable(punto_ibus_tests adapter_test.cpp output_queue_test.cpp)
+add_executable(punto_ibus_tests adapter_test.cpp hotkeys_test.cpp output_queue_test.cpp)
 target_link_libraries(punto_ibus_tests PRIVATE punto_ibus_lib punto_warnings Catch2::Catch2WithMain)
 catch_discover_tests(punto_ibus_tests)
 
