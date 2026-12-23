@@ -1,3 +1,5 @@
+import {choices, excludedRows, withoutRow} from '../extension/applications.js';
+import {ACTIONS} from '../extension/hotkeys.js';
 import {programName} from '../extension/program.js';
 import {isListed, sameProgram, withProgram} from '../extension/programs.js';
 import {Reviver} from '../extension/reviver.js';
@@ -108,6 +110,49 @@ test('Refusals have texts in both languages', () => {
         'The program did not answer Punto', null], 'English');
     equal(all('ru'), ['В этой программе Punto не может изменить выделенный текст', 'Текст слишком длинный для Punto',
         'Программа не ответила Punto', null], 'Russian');
+});
+
+const FIREFOX = {id: 'firefox_firefox.desktop', snapInstance: 'firefox', name: 'Firefox', visible: true, icon: 'kept'};
+const EDITOR = {id: 'org.gnome.TextEditor.desktop', snapInstance: null, name: 'Text Editor', visible: true};
+const FILES = {id: 'org.gnome.Nautilus.desktop', snapInstance: null, name: 'Files', visible: true};
+const HIDDEN = {id: 'org.gnome.Hidden.desktop', snapInstance: null, name: 'Edit nothing', visible: false};
+
+test('Excluded programs are shown by application', () => {
+    const list = ['org.mozilla.firefox', 'Firefox', 'kate', ' '];
+    const rows = excludedRows(list, [EDITOR, FIREFOX]);
+    equal(rows, [{name: 'org.mozilla.firefox', application: FIREFOX}, {name: 'kate', application: null}], 'rows');
+    equal(withoutRow(list, rows[0]), ['kate', ' '], 'without Firefox');
+    equal(withoutRow(list, rows[1]), ['org.mozilla.firefox', 'Firefox', ' '], 'without kate');
+    // Two names that differ from each other, but both mean the application.
+    const both = ['org.mozilla.firefox', 'com.example.firefox'];
+    const one = excludedRows(both, [FIREFOX]);
+    equal(one.length, 1, 'rows of one application');
+    equal(withoutRow(both, one[0]), [], 'without the application');
+});
+
+test('Applications that can be chosen', () => {
+    const names = (applications, search = '') => choices(['org.gnome.Nautilus'], applications, search)
+        .map(({program, application}) => [program, application.name]);
+    const all = [EDITOR, FIREFOX, FILES, HIDDEN];
+    equal(names(all), [['firefox', 'Firefox'], ['org.gnome.TextEditor', 'Text Editor']], 'all');
+    equal(names(all, 'EDIT'), [['org.gnome.TextEditor', 'Text Editor']], 'search');
+    equal(names([{...FIREFOX, id: 'firefox_private.desktop', name: 'Firefox private'}, FIREFOX]),
+        [['firefox', 'Firefox']], 'two applications with one program name');
+});
+
+test('Texts of the window in both languages', () => {
+    const [russian, english] = [texts(['ru_RU.UTF-8']), texts(['C'])];
+    equal(russian.actions?.['convert-word'], 'Исправить последнее слово', 'Russian action');
+    equal(english.actions?.['convert-word'], 'Convert last word', 'English action');
+    for (const [language, all] of [['Russian', russian], ['English', english]]) {
+        equal(Object.keys(all.actions), ACTIONS, `${language} actions`);
+        for (const key of ['settings', 'hotkeys', 'hotkeysHint', 'off', 'addHotkey', 'reset', 'press', 'pressHint',
+            'excluded', 'addProgram', 'search'])
+            equal(typeof all[key], 'string', `${language} ${key}`);
+        equal([typeof all.keyRefusals.key, typeof all.keyRefusals.modifier], ['string', 'string'], `${language} refusals`);
+    }
+    equal([russian.remove('F9'), english.remove('F9')], ['Удалить F9', 'Remove F9'], 'remove');
+    equal([russian.keyRefusals.used('X'), english.keyRefusals.used('X')], ['Уже используется: X', 'Already used: X'], 'used');
 });
 
 // The part of the InputSourceManager of the Shell that the extension uses.
