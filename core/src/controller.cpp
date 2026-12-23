@@ -2,6 +2,7 @@
 
 #include <punto/programs.hpp>
 
+#include <string_view>
 #include <utility>
 
 namespace punto {
@@ -10,6 +11,20 @@ namespace {
 
 // Delay of the commit after an erasing: the application must have handled it.
 constexpr std::chrono::milliseconds kCommitDelay{30};
+// Longest text committed at once: hosts and applications refuse or cut longer ones.
+constexpr std::size_t kMaxCommitBytes = 1900;
+
+// Length of the first piece of `text` to commit: at most kMaxCommitBytes, ending between characters.
+std::size_t piece_length(std::string_view text) {
+    if (text.size() <= kMaxCommitBytes) {
+        return text.size();
+    }
+    std::size_t length = kMaxCommitBytes;
+    while (length > kMaxCommitBytes - 3 && (static_cast<unsigned char>(text[length]) & 0xC0U) == 0x80U) {
+        --length;
+    }
+    return length;
+}
 
 // The action of a selection hotkey.
 std::optional<SelectionAction> selection_action(std::optional<Hotkey> hotkey) {
@@ -39,6 +54,7 @@ void Controller::configure(Settings settings) {
     settings_ = std::move(settings);
     selection_.end_undo();
     port_.clear_primary();
+    held_code_ = 0;
     // The erasing of a started conversion has already been requested, so its text must follow.
     flush_pending_commit();
     session_.reset();
@@ -54,6 +70,10 @@ bool Controller::press(const FieldId& field, const KeyPress& key) {
         return false;
     }
     last_key_text_.clear();
+    if (held_code_ != 0 && key.code == held_code_ && key.repeat) {
+        return true;  // a held selection hotkey acts once
+    }
+    held_code_ = 0;
     // A key pressed before the delayed commit gets the converted text in front of it.
     flush_pending_commit();
     if (key.hotkey == Hotkey::ConvertWord) {
@@ -62,6 +82,11 @@ bool Controller::press(const FieldId& field, const KeyPress& key) {
         return true;
     }
     if (const auto action = selection_action(key.hotkey)) {
+        held_code_ = key.code;
+        if (key.held.alt && !key.held.ctrl) {
+            // An application would open its menu for the lone Alt.
+            port_.tap_control(field);
+        }
         run_selection_action(field, *action, false);
         return true;
     }
@@ -222,8 +247,12 @@ void Controller::replace_typed(const FieldId& field, std::size_t erase, const st
 }
 
 void Controller::commit_text(const FieldId& field, const std::string& text) {
-    own_commits_.push_back(text);
-    port_.commit(field, text);
+    for (std::string_view rest = text; !rest.empty();) {
+        const std::string piece(rest.substr(0, piece_length(rest)));
+        rest.remove_prefix(piece.size());
+        own_commits_.push_back(piece);
+        port_.commit(field, piece);
+    }
 }
 
 void Controller::flush_pending_commit() {
