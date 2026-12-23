@@ -254,7 +254,8 @@ class Terminal(App):
     def start(self, text):
         self.file = pathlib.Path('/tmp/punto-terminal.txt')
         self.file.write_text('')
-        self.run('ptyxis', '-s', '--', 'sh', '-c', f'cat > {self.file}')
+        # The empty lines are for selection_refused(): the bar of a full screen window covers the first ones.
+        self.run('ptyxis', '-s', '--', 'sh', '-c', f'printf "\\n\\n\\n\\n\\n"; cat > {self.file}')
         time.sleep(3)
 
     def text(self):
@@ -791,7 +792,7 @@ def selection_refused():
         time.sleep(1.5)
         keyboard.type(WORD)
         time.sleep(0.3)
-        pointer.click_at(24, 12 if app_class is Terminal else 8, size, 2)
+        pointer.click_at(24, 112 if app_class is Terminal else 8, size, 2)
         time.sleep(0.5)
         selected = output('timeout', '2', 'wl-paste', '-p', '-n') if shutil.which('wl-paste') else 'unknown'
         subprocess.run(['shot', f'/tmp/refused-{name}.png'], check=False)
@@ -800,7 +801,7 @@ def selection_refused():
         report(f'{name}: the message is shown', message_shown())
         expect(f'{name}: the layout', layout(), 'punto-us')
         expect(f'{name}: the text, and typing goes on', app.text(), WORD + 'ab')
-        print(f'NOTE  {name}: selected {selected!r}', flush=True)
+        report(f'{name}: the word was selected', selected in (WORD, 'unknown'), repr(selected))
         app.close()
     app = Writer()
     keyboard.type(WORD)
