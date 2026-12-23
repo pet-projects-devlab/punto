@@ -17,6 +17,7 @@ gnome-check.py [part...]
   long       a word behind 4500 characters
   revive     5 times: the engine is killed and Pause works again 4 s later; takes 3 minutes, because the
              extension starts a dead engine at most once in 30 s
+  program    the names of the focused programs that the engine gets
   menu       the switch in the menu of the indicator
   lock       lock screen and back
   bare       only for gnome.sh bare
@@ -26,6 +27,7 @@ import http.server
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -167,13 +169,24 @@ class Editor(App):
     def start(self, text):
         self.file = pathlib.Path('/tmp/punto-editor.txt')
         self.file.write_text(text)
+        # Text that was not saved comes back otherwise.
+        shutil.rmtree(HOME / '.local/share/org.gnome.TextEditor', ignore_errors=True)
         subprocess.run(['gsettings', 'set', 'org.gnome.TextEditor', 'restore-session', 'false'], check=True)
         self.run('gnome-text-editor', str(self.file))
         time.sleep(3)
 
     def text(self):
-        keyboard.chord('leftctrl', 's')
-        time.sleep(0.7)
+        # Now and then the editor ignores the first Ctrl+S; said aloud, so that a lost key cannot hide here.
+        before = self.file.stat().st_mtime_ns
+        for attempt in range(3):
+            if attempt:
+                print('NOTE  Ctrl+S again: the editor has not saved', flush=True)
+            keyboard.chord('leftctrl', 's')
+            for _ in range(14):
+                time.sleep(0.05)
+                if self.file.stat().st_mtime_ns != before:
+                    time.sleep(0.1)
+                    return self.file.read_text().rstrip('\n')
         return self.file.read_text().rstrip('\n')
 
 
@@ -375,7 +388,6 @@ def typing(name, app_class, required=0):
     for _ in range(WORDS):
         set_layout('punto-us')
         keyboard.type(WORD)
-        time.sleep(0.25)
         keyboard.chord('pause')
         keyboard.type(' vbh')
         time.sleep(0.8)
@@ -448,6 +460,27 @@ def revive():
         keyboard.chord('backspace')
     report(f'Pause after the engine died: {right} of 5', right == 5, '' if right == 5 else repr(details))
     app.close()
+
+
+def program():
+    """The names the extension sends to the engine while the focus moves."""
+    log = pathlib.Path('/tmp/punto-program.log')
+    with log.open('w') as file:
+        monitor = subprocess.Popen(['dbus-monitor', '--session', "interface='org.punto.IBus1',member='SetProgram'"],
+                                   stdout=file, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    for app_class in (Editor, Firefox, Gtk3):
+        app = app_class()
+        app.close()
+    time.sleep(1)
+    monitor.terminate()
+    monitor.wait()
+    names = re.findall(r'member=SetProgram\n   string "(.*)"', log.read_text())
+    # Between the applications no window or the desktop icons have the focus.
+    sent = [name for name in names if name not in ('', 'com.rastersoft.ding')]
+    expect('Focused programs', sent, ['org.gnome.TextEditor', 'firefox', 'Punto-gtk3.py'])
+    report('Focused programs: none after the last window was closed',
+           names[-1:] in ([''], ['com.rastersoft.ding']), repr(names))
 
 
 def enabled():
@@ -524,12 +557,13 @@ def first():
     time.sleep(0.6)
     expect('Word in the first field', app.text(), CONVERTED)
     app.close()
+    set_layout('punto-us')  # the next session starts with it and needs no key for that
 
 
 def bare():
     """The extension without the engine and its settings; started by `gnome.sh bare` in a new session."""
     global started
-    started = os.stat(f'/proc/{shell_process()}').st_mtime - 5
+    started = time.time() - int(output('ps', '-o', 'etimes=', '-p', shell_process())) - 2
     report('Without the engine: the extension is active', extension_state() == 'ACTIVE', extension_state())
     app = Editor.__new__(Editor)  # no Punto layout to choose
     app.start('')
@@ -558,6 +592,7 @@ PARTS = {
     'password': password,
     'long': long_text,
     'revive': revive,
+    'program': program,
     'menu': menu,
     'lock': lock,
     'bare': bare,

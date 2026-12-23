@@ -64,20 +64,22 @@ python3 /tmp/gnome-check.py first"
         done
         ;;
     bare)
+        put_back() {
+            on_vm 'cd ~/punto-away || exit 0
+[ ! -e org.punto.ibus.gschema.xml ] || sudo mv org.punto.ibus.gschema.xml /usr/share/glib-2.0/schemas/
+[ ! -e punto.xml ] || sudo mv punto.xml /usr/share/ibus/component/
+[ ! -e ibus-engine-punto ] || sudo mv ibus-engine-punto /usr/libexec/
+sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
+            restart_session
+        }
+        trap put_back EXIT
         on_vm 'mkdir -p ~/punto-away && sudo mv /usr/share/glib-2.0/schemas/org.punto.ibus.gschema.xml \
 /usr/share/ibus/component/punto.xml /usr/libexec/ibus-engine-punto ~/punto-away/
 sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
         restart_session
         on_vm 'cat >/tmp/gnome-check.py' <"$(dirname "$0")/gnome-check.py"
-        result=0
         on_vm "$in_session
-python3 /tmp/gnome-check.py bare" || result=$?
-        on_vm 'sudo mv ~/punto-away/org.punto.ibus.gschema.xml /usr/share/glib-2.0/schemas/
-sudo mv ~/punto-away/punto.xml /usr/share/ibus/component/
-sudo mv ~/punto-away/ibus-engine-punto /usr/libexec/
-sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
-        restart_session
-        exit $result
+python3 /tmp/gnome-check.py bare"
         ;;
     *)
         sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2
