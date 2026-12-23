@@ -1,1 +1,40 @@
-int main() { return 0; }
+// The IBus engine program of Punto, started by ibus-daemon with the option --ibus.
+
+#include "engine.hpp"
+
+#include <ibus.h>
+
+#include <cstdio>
+#include <string_view>
+
+namespace {
+
+// Name of the component in the component file.
+constexpr const char* kBusName = "org.freedesktop.IBus.Punto";
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2 || std::string_view(argv[1]) != "--ibus") {
+        std::fprintf(stderr, "Usage: %s --ibus\nStarted by ibus-daemon.\n", argv[0]);
+        return 2;
+    }
+    ibus_init();
+    IBusBus* bus = ibus_bus_new();
+    g_object_ref_sink(bus);
+    if (!ibus_bus_is_connected(bus)) {
+        g_warning("Punto: no connection to ibus-daemon");
+        return 1;
+    }
+    GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+    g_signal_connect_swapped(bus, "disconnected", G_CALLBACK(g_main_loop_quit), loop);
+    {
+        punto::ibus::IBusHost host([](punto::Layout) { return false; });
+        host.serve(ibus_bus_get_connection(bus));
+        ibus_bus_request_name(bus, kBusName, 0);
+        g_main_loop_run(loop);
+    }
+    g_main_loop_unref(loop);
+    g_object_unref(bus);
+    return 0;
+}

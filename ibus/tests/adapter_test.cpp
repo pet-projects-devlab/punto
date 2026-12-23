@@ -498,3 +498,43 @@ TEST_CASE("Facts end with the extension") {
     CHECK(f.adapter.program("1").empty());
     CHECK(f.adapter.primary("1").empty());
 }
+
+TEST_CASE("Focus of an unknown client counts as a field") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus("", "");
+    f.adapter.capabilities(true);
+    f.type("ghbdtn");
+    f.report("ghbdtn");
+    f.hotkey();
+    // It may be GNOME Shell, so nothing is ever deleted there.
+    CHECK(f.host.take() == Lines{"backspace 6"});
+    f.report("");
+    CHECK(f.host.take() == Lines{"commit привет", "switch ru"});
+
+    SECTION("which the own switch keeps") {
+        f.adapter.focus_out();
+        f.engine = Layout::Ru;
+        f.focus();
+        f.hotkey();
+        CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
+    }
+    SECTION("where every reset counts") {
+        f.adapter.switch_expired();
+        f.adapter.reset();
+        f.hotkey();
+        CHECK(f.finish() == Lines{"switch ru"});
+    }
+}
+
+TEST_CASE("Own switch to an engine that does not know its client keeps the field") {
+    Switched f(kGtk);
+    f.adapter.capabilities(true);
+    f.report("привет");
+    f.adapter.focus_out();
+    f.engine = Layout::Ru;
+    f.focus("", "");
+    f.hotkey();
+    CHECK(f.adapter.client() == kGtk);
+    CHECK(f.finish() == Lines{"delete 6", "commit ghbdtn", "switch us"});
+}
