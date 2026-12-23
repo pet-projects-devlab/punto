@@ -4,7 +4,7 @@
 
 Punto fixes text typed in the wrong keyboard layout on Linux. You type `ghbdtn`, press **Pause**, and the word
 becomes `привет`; the system layout switches too. It works on KDE Plasma with the Fcitx5 input method, on X11
-and Wayland, and on GNOME 46 with IBus (Ubuntu 24.04), for the Russian and US layouts. Conversion is manual only:
+and Wayland, and on GNOME 50 with IBus (Ubuntu 26.04), for the Russian and US layouts. Conversion is manual only:
 Punto never guesses or switches on its own.
 
 ## What it does
@@ -38,19 +38,17 @@ Download the two packages for your distribution from [Releases](https://github.c
 and install them in one command from the folder that holds them:
 
 ```bash
-# Ubuntu 24.04
-sudo apt install ./fcitx5-punto_0.4.0-1+ubuntu24.04_amd64.deb ./punto_0.4.0-1+ubuntu24.04_amd64.deb
 # Ubuntu 26.04
-sudo apt install ./fcitx5-punto_0.4.0-1+ubuntu26.04_amd64.deb ./punto_0.4.0-1+ubuntu26.04_amd64.deb
+sudo apt install ./fcitx5-punto_0.4.1-1+ubuntu26.04_amd64.deb ./punto_0.4.1-1+ubuntu26.04_amd64.deb
 # Fedora
-sudo dnf install ./fcitx5-punto-0.4.0-1.fc45.x86_64.rpm ./punto-0.4.0-1.fc45.x86_64.rpm
+sudo dnf install ./fcitx5-punto-0.4.1-1.fc45.x86_64.rpm ./punto-0.4.1-1.fc45.x86_64.rpm
 # openSUSE
-sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.0-1.x86_64.rpm ./punto-0.4.0-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.1-1.x86_64.rpm ./punto-0.4.1-1.x86_64.rpm
 # Arch / Manjaro
-sudo pacman -U ./fcitx5-punto-0.4.0-1-x86_64.pkg.tar.zst ./punto-0.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
-On Ubuntu take the files with your release in the name (`lsb_release -rs` prints it): those for the other release do not install.
+On Ubuntu the packages are for 26.04 only (`lsb_release -rs` prints your release).
 
 Then log out and in again. (In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma started keeps running, without Punto.)
 Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the next section sets that up.
@@ -86,13 +84,13 @@ second run changes nothing when everything is in place. The scripts do not insta
 Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
 Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
 
-### GNOME (Ubuntu 24.04)
+### GNOME (Ubuntu 26.04)
 
 Download `punto-gnome` from [Releases](https://github.com/pet-projects-devlab/punto/releases) and run in the folder that
 holds it:
 
 ```bash
-sudo apt install ./punto-gnome_0.4.0-1_amd64.deb
+sudo apt install ./punto-gnome_0.4.1-1+ubuntu26.04_amd64.deb
 punto-gnome-setup
 ```
 
@@ -141,8 +139,8 @@ The GNOME parts are off by default: `-DPUNTO_IBUS=ON` builds the IBus engine (IB
 tests), `-DPUNTO_GNOME=ON` installs the extension and the setup command (`gjs` for the tests). `-DPUNTO_FCITX5=OFF` leaves the
 Fcitx5 addon out.
 
-`tools/package/build.sh <ubuntu|ubuntu-26.04|fedora|opensuse|arch|ubuntu-gnome|all>` builds the packages in podman containers;
-`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages. `ubuntu` and `ubuntu-gnome` are for Ubuntu 24.04.
+`tools/package/build.sh <ubuntu|ubuntu-gnome|fedora|opensuse|arch|all>` builds the packages in podman containers;
+`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages. `ubuntu` and `ubuntu-gnome` are for Ubuntu 26.04.
 
 ## License
 

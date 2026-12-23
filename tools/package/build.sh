@@ -2,8 +2,8 @@
 # Build and check the packages of Punto in podman containers: fcitx5-punto (the Fcitx5 addon) and punto (the
 # tray program) for a distribution, or punto-gnome (everything for GNOME) for Ubuntu.
 #
-# Usage: tools/package/build.sh <ubuntu|ubuntu-26.04|fedora|opensuse|arch|ubuntu-gnome|all>
-# ubuntu and ubuntu-gnome are Ubuntu 24.04.
+# Usage: tools/package/build.sh <ubuntu|ubuntu-gnome|fedora|opensuse|arch|all>
+# ubuntu and ubuntu-gnome are Ubuntu 26.04.
 #
 # Runs on a Linux host with git and podman, from a git checkout. The packages are built from HEAD
 # (uncommitted changes are not packaged) in one run and checked in clean containers of the same
@@ -12,7 +12,7 @@
 # "FAIL: <scenario>"; any failed step or check makes the script exit non-zero.
 set -euo pipefail
 
-readonly TARGETS=(ubuntu ubuntu-26.04 fedora opensuse arch ubuntu-gnome)
+readonly TARGETS=(ubuntu ubuntu-gnome fedora opensuse arch)
 # The KDE recipes and the source tarball have the name of the addon package.
 readonly PKGNAME=fcitx5-punto
 readonly TRAY_PKGNAME=punto
@@ -33,7 +33,7 @@ usage() {
 
 [[ $# -eq 1 ]] || usage
 case "$1" in
-    ubuntu | ubuntu-26.04 | fedora | opensuse | arch | ubuntu-gnome) selected=("$1") ;;
+    ubuntu | ubuntu-gnome | fedora | opensuse | arch) selected=("$1") ;;
     all) selected=("${TARGETS[@]}") ;;
     *) usage ;;
 esac
@@ -110,22 +110,16 @@ configure_target() {
             pkg_version='pacman -Q "$1" | awk "{print \$2}" | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
             license_path='echo "/usr/share/licenses/$1/LICENSE"'
             ;;
-        ubuntu | ubuntu-26.04 | ubuntu-gnome)
-            local release=24.04 recipe=debian set_revision=""
-            if [[ $1 == ubuntu-26.04 ]]; then release=26.04; fi
+        ubuntu | ubuntu-gnome)
+            local release=26.04 recipe=debian
             image=docker.io/library/ubuntu:$release
+            # The file names tell the Ubuntu release. "+" and not "~": GitHub replaces "~" in file names.
+            revision=1+ubuntu$release
             if [[ $1 == ubuntu-gnome ]]; then
                 recipe=debian-gnome
                 package_globs=("${GNOME_PKGNAME}_$version-${revision}_amd64.deb")
             else
-                # The files of all Ubuntu releases are published on one page, so their names must differ. "+" and
-                # not "~": GitHub replaces "~" in file names.
-                revision=1+ubuntu$release
                 package_globs=("${PKGNAME}_$version-${revision}_amd64.deb" "${TRAY_PKGNAME}_$version-${revision}_amd64.deb")
-                # The recipe has one changelog; the container knows its release.
-                set_revision='
-                . /etc/os-release
-                sed -i "1s/-1) [a-z]*;/-1+ubuntu$VERSION_ID) $VERSION_CODENAME;/" debian/changelog'
             fi
             build_script='
                 export DEBIAN_FRONTEND=noninteractive
@@ -135,11 +129,10 @@ configure_target() {
                 cp -r packaging/'"$recipe"' debian
                 cp packaging/debian/copyright debian/
                 changelog_version=$(dpkg-parsechangelog -S Version)
-                if [[ $changelog_version != "$V-1" ]]; then
-                    echo "debian/changelog has $changelog_version, the project version is $V-1" >&2
+                if [[ $changelog_version != "$V-'"$revision"'" ]]; then
+                    echo "debian/changelog has $changelog_version, the package version is $V-'"$revision"'" >&2
                     exit 1
                 fi
-                '"$set_revision"'
                 apt-get build-dep -y ./
                 dpkg-buildpackage -us -uc -b
                 collect ..'
@@ -426,10 +419,10 @@ addon_checks() {
         fail "Fcitx5 loads the installed addon"
     fi
 
-    if grep -q "fcitx5 -r" /tmp/install.log; then
-        pass "Install tells the user to restart Fcitx5"
+    if grep -q "$PKGNAME: log out and in again so that Punto is loaded\." /tmp/install.log && ! grep -q "fcitx5 -r" /tmp/install.log; then
+        pass "Install tells the user to log in again"
     else
-        fail "Install tells the user to restart Fcitx5"
+        fail "Install tells the user to log in again"
     fi
 
     check_removal "$PKGNAME" "Removal leaves no files"
@@ -532,7 +525,7 @@ tray_checks() {
         fail "Tray libraries resolve after install"
     fi
 
-    if grep -q "start Punto from the application menu" /tmp/install.log; then
+    if grep -q "$TRAY_PKGNAME: log out and in again\." /tmp/install.log && ! grep -q "application menu" /tmp/install.log; then
         pass "Install tells the user how to start the tray"
     else
         fail "Install tells the user how to start the tray"
@@ -678,7 +671,7 @@ gnome_checks() {
         if ! is_installed "$name"; then missing+=" $name"; fi
     done
     depends=$(dpkg-query -W -f='${Depends}' "$GNOME_PKGNAME")
-    for name in "ibus (>= 1.5.29)" "gnome-shell (>= 46~)" "gnome-shell (<< 47~)" "gjs"; do
+    for name in "ibus (>= 1.5.34~)" "gnome-shell (>= 50~)" "gnome-shell (<< 51~)" "gjs"; do
         if [[ ", $depends," != *", $name,"* ]]; then missing+=" dependency on $name"; fi
     done
     if [[ -z $before && -z $missing ]]; then

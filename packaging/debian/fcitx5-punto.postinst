@@ -2,7 +2,7 @@
 set -e
 
 if [ "$1" = "configure" ]; then
-    echo "fcitx5-punto: restart Fcitx5 (fcitx5 -r) or log out and in again so that Punto is loaded."
+    echo "fcitx5-punto: log out and in again so that Punto is loaded."
 fi
 
 #DEBHELPER#

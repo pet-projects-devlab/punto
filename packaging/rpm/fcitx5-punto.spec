@@ -1,6 +1,6 @@
 # Built by tools/package/build.sh, which passes the project version as punto_version and provides the
 # source tarball made from HEAD with `git archive`. One spec for Fedora and openSUSE.
-%{!?punto_version:%global punto_version 0.4.0}
+%{!?punto_version:%global punto_version 0.4.1}
 
 Name:           fcitx5-punto
 Version:        %{punto_version}
@@ -72,10 +72,10 @@ adds a tray icon that turns the Fcitx5 addon on and off and opens its settings.
 %ctest
 
 %post
-echo "fcitx5-punto: restart Fcitx5 (fcitx5 -r) or log out and in again so that Punto is loaded."
+echo "fcitx5-punto: log out and in again so that Punto is loaded."
 
 %post -n punto
-echo "punto: log out and in again, or start Punto from the application menu."
+echo "punto: log out and in again."
 
 %files -f %{name}.lang
 %license LICENSE
@@ -90,6 +90,9 @@ echo "punto: log out and in again, or start Punto from the application menu."
 %config(noreplace) %{_sysconfdir}/xdg/autostart/punto.desktop
 
 %changelog
+* Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.4.1-1
+- The install output says to log out and in again; no change in behavior.
+
 * Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.4.0-1
 - Shared conversion controller; no change in behavior.
 
