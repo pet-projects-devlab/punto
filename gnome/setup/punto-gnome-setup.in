@@ -21,6 +21,16 @@ const KEYS = [
     ['disabled', 'org.gnome.shell', 'disabled-extensions', 'as'],
 ];
 
+// The values as another program sees them: this one also gets back what could not be saved.
+function stored() {
+    const script = `const {Gio} = imports.gi;
+        print(JSON.stringify(${JSON.stringify(KEYS)}.map(([, schemaId, key]) =>
+            new Gio.Settings({schemaId}).get_value(key).deepUnpack())));`;
+    const reader = Gio.Subprocess.new(['gjs', '-c', script], Gio.SubprocessFlags.STDOUT_PIPE);
+    return reader.communicate_utf8(null, null)[1].trim();
+}
+
+// Changes the settings by the rule; false when they were not saved.
 function change(rule) {
     const settings = KEYS.map(([, schemaId]) => new Gio.Settings({schemaId}));
     const before = Object.fromEntries(KEYS.map(([name, , key], i) => [name, settings[i].get_value(key).deepUnpack()]));
@@ -30,6 +40,10 @@ function change(rule) {
             settings[i].set_value(key, new GLib.Variant(type, after[name]));
     });
     Gio.Settings.sync();
+    if (stored() === JSON.stringify(KEYS.map(([name]) => after[name])))
+        return true;
+    printerr('The settings could not be saved. Run punto-gnome-setup in a terminal of your GNOME session.');
+    return false;
 }
 
 function main(options) {
@@ -47,11 +61,13 @@ function main(options) {
         return 1;
     }
     if (option === '--undo') {
-        change(undo);
+        if (!change(undo))
+            return 1;
         print('The setup of Punto is undone. Log out and in again.');
         return 0;
     }
-    change(setUp);
+    if (!change(setUp))
+        return 1;
     print('Punto is set up. Log out and in again to start using it.');
     if (new Gio.Settings({schemaId: 'org.gnome.shell'}).get_boolean('disable-user-extensions')) {
         print('GNOME extensions are turned off. Turn them on, or Punto will not switch the layout: ' +
