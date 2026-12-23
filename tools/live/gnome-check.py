@@ -34,6 +34,7 @@ gnome-check.py [part...]
              400 ms
   selection-refused
              Ptyxis, xterm and LibreOffice Writer stay unchanged and the message appears; needs xterm
+             and wl-clipboard
   selection-click
              5 times a double click on a word in Firefox, a click elsewhere and the hotkey
   selection-focus
@@ -794,14 +795,14 @@ def selection_refused():
         time.sleep(0.3)
         pointer.click_at(24, 112 if app_class is Terminal else 8, size, 2)
         time.sleep(0.5)
-        selected = output('timeout', '2', 'wl-paste', '-p', '-n') if shutil.which('wl-paste') else 'unknown'
+        selected = output('timeout', '2', 'wl-paste', '-p', '-n') if shutil.which('wl-paste') else 'wl-paste is missing'
         subprocess.run(['shot', f'/tmp/refused-{name}.png'], check=False)
         keyboard.chord('leftshift', 'pause')
         keyboard.type('ab')
         report(f'{name}: the message is shown', message_shown())
         expect(f'{name}: the layout', layout(), 'punto-us')
         expect(f'{name}: the text, and typing goes on', app.text(), WORD + 'ab')
-        report(f'{name}: the word was selected', selected in (WORD, 'unknown'), repr(selected))
+        expect(f'{name}: the word was selected', selected, WORD)
         app.close()
     app = Writer()
     keyboard.type(WORD)

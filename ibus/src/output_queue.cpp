@@ -159,19 +159,26 @@ void OutputQueue::key_pressed() {
 
 bool OutputQueue::hold(const RawKey& key) {
     key_pressed_ = key_pressed_ || !key.released();
-    if (!key.released()) {
+    if (key.released()) {
+        // A release goes the way of its press, the last one of the key: overtaking a held one, or lost with the queue
+        // after a press that passed, it would leave the key pressed for the application.
+        const auto last = std::find_if(entries_.rbegin(), entries_.rend(), [&](const Entry& entry) {
+            const auto* held = std::get_if<RawKey>(&entry);
+            return held != nullptr && held->keycode == key.keycode;
+        });
+        if (last == entries_.rend() || std::get<RawKey>(*last).released()) {
+            return std::erase(swallowed_, key.keycode) > 0;
+        }
+    } else if (is_shortcut(key)) {
         std::erase(swallowed_, key.keycode);
-    }
-    // A release goes the way of its press: overtaking a held one, or lost with the queue after a press that
-    // passed, it would leave the key pressed for the application.
-    const bool press_held = std::ranges::any_of(entries_, [&](const Entry& entry) {
-        const auto* held = std::get_if<RawKey>(&entry);
-        return held != nullptr && held->keycode == key.keycode && !held->released();
-    });
-    if (key.released() && !press_held) {
-        return std::erase(swallowed_, key.keycode) > 0;
-    }
-    if (entries_.empty() || (!key.released() && is_shortcut(key))) {
+        return false;
+    } else if (entries_.empty()) {
+        if (std::ranges::find(swallowed_, key.keycode) != swallowed_.end() && is_printable(key)) {
+            // The key is still down and repeats. The application did not get its press and would ignore these.
+            collect(key.text);
+            return true;
+        }
+        std::erase(swallowed_, key.keycode);
         return false;
     }
     entries_.emplace_back(key);
