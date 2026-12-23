@@ -300,6 +300,25 @@ TEST_CASE("Nothing is done in password fields") {
     CHECK(f.finish().empty());
 }
 
+TEST_CASE("Waiting and kept text stay out of password fields") {
+    Fixture f;
+    f.focus();
+    f.type("ab ghbdtn");
+    f.report("ab ghbdtn");
+    SECTION("before the erasing") { CHECK(f.adapter.key(f.engine, press(kPause))); }
+    SECTION("during the wait") { f.hotkey(); }
+    f.host.take();
+    f.adapter.purpose(Purpose::Password);
+    f.turn();
+    f.report("ab ");
+    CHECK(f.finish().empty());
+    f.adapter.focus_out();
+    f.focus();
+    f.adapter.purpose(Purpose::Password);
+    f.report("ab ");
+    CHECK(f.finish().empty());
+}
+
 TEST_CASE("Kept text goes only to its field and switches nothing") {
     Fixture f;
     f.host.attached = true;
@@ -436,9 +455,18 @@ TEST_CASE("Switch that does not happen releases the events") {
             f.adapter.switch_expired();
         }
         SECTION("another field gets the focus") { f.focus(kShell, "/context/2"); }
+        SECTION("another field gets the focus with a hotkey waiting") {
+            f.hotkey();
+            f.focus(kShell, "/context/2");
+        }
         SECTION("the same engine gets the focus again") { f.focus(); }
         f.host.attached = false;
         f.hotkey();
+        CHECK(f.finish().empty());
+    }
+    SECTION("another field gets the focus without a focus loss") {
+        f.hotkey();
+        f.focus(kShell, "/context/2");
         CHECK(f.finish().empty());
     }
     SECTION("the field keeps the focus and the active layout counts again") {
@@ -527,7 +555,7 @@ TEST_CASE("Focus of an unknown client counts as a field") {
     }
 }
 
-TEST_CASE("Own switch to an engine that does not know its client keeps the field") {
+TEST_CASE("Own switch to an engine that does not know its client keeps only the word") {
     Switched f(kGtk);
     f.adapter.capabilities(true);
     f.report("привет");
@@ -535,6 +563,7 @@ TEST_CASE("Own switch to an engine that does not know its client keeps the field
     f.engine = Layout::Ru;
     f.focus("", "");
     f.hotkey();
-    CHECK(f.adapter.client() == kGtk);
-    CHECK(f.finish() == Lines{"delete 6", "commit ghbdtn", "switch us"});
+    // The client may have changed to GNOME Shell meanwhile.
+    CHECK(f.adapter.client().empty());
+    CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
 }

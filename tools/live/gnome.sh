@@ -33,10 +33,11 @@ echo "the session did not start" >&2; exit 1'
 case ${1:-} in
     install)
         # Without the line ending conversion of a checkout on Windows.
-        git -c core.autocrlf=false archive HEAD | on_vm 'rm -rf ~/punto-src && mkdir ~/punto-src && tar -x -C ~/punto-src
+        git -c core.autocrlf=false archive HEAD | on_vm 'set -e
+rm -rf ~/punto-src && mkdir ~/punto-src && tar -x -C ~/punto-src
 cd ~/punto-src
 cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DPUNTO_IBUS=ON -DPUNTO_FCITX5=OFF -DBUILD_TESTING=OFF >/dev/null
-cmake --build build >/dev/null
+cmake --build build >build.log || { cat build.log >&2; exit 1; }
 sudo cmake --install build
 sudo glib-compile-schemas /usr/share/glib-2.0/schemas'
         on_vm "$in_session

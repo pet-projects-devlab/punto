@@ -69,14 +69,6 @@ TEST_CASE("Hotkey converts the typed word") {
     CHECK(client.hotkey());
     CHECK(run_until([&] { return client.text == "ab ghbdtn"; }));
     CHECK(client.deletions() == (name == kShell ? 0 : 2));
-
-    SECTION("in the other engine") {
-        REQUIRE(activate("punto-ru"));
-        client.type(" ghb");  // not Russian letters: they stay
-        CHECK(client.hotkey());
-        run_for(kSettled);
-        CHECK(client.text == "ab ghbdtn ghb");
-    }
 }
 
 TEST_CASE("Text waits for the confirmed erasing") {

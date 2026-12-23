@@ -163,6 +163,9 @@ TEST_CASE("Keys pressed during the wait follow the text") {
         CHECK(f.queue.hold(release('a', "a", key_state::kControl)));
         expected.insert(expected.end(), {"key a", "release a"});
     }
+    SECTION("a release whose press passed before the wait passes, too") {
+        CHECK_FALSE(f.queue.hold(release('z', "z")));
+    }
     CHECK(f.host.take().empty());
     f.report("");
     CHECK(f.host.take() == expected);
@@ -179,7 +182,7 @@ TEST_CASE("Shortcuts pass during the wait") {
          {press(kAltL), press(kTab, "", key_state::kAlt), release(kTab, "", key_state::kAlt),
           release(kAltL, "", key_state::kAlt), press(kSuperL), press(' ', " ", key_state::kSuper),
           press(' ', " ", key_state::kMod4), press(kControlL), press('s', "s", key_state::kControl),
-          release('s', "s", key_state::kControl), release(kControlL, "", key_state::kControl)}) {
+          release(kControlL, "", key_state::kControl), release('s', "s")}) {
         CAPTURE(key.keyval, key.state);
         CHECK_FALSE(f.queue.hold(key));
     }

@@ -244,7 +244,7 @@ def words(name, app_class, stopped):
     received = app.text().split()
     right = received.count(CONVERTED)
     report(f'{name}, {"stopped for 150 ms" if stopped else "idle"}: {right} of {WORDS} words',
-           right == WORDS == len(received), '' if right == WORDS else repr(received))
+           right == WORDS == len(received), '' if right == WORDS == len(received) else repr(received))
     app.close()
 
 
