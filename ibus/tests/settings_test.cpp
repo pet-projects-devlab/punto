@@ -56,7 +56,7 @@ private:
 }  // namespace
 
 TEST_CASE("Changed hotkey applies at once") {
-    Client client(kShell);
+    Client client("gtk3-im:app");  // needs no extension
     client.focus_in();
     REQUIRE(activate("punto-us"));
     client.type("a ");  // the program runs

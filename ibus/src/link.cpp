@@ -95,7 +95,7 @@ void Link::on_bus(GDBusConnection* connection, const gchar*, gpointer data) {
 void Link::on_name_lost(GDBusConnection* connection, const gchar*, gpointer data) {
     auto* self = static_cast<Link*>(data);
     if (!std::exchange(self->failure_logged_, true)) {
-        g_warning("Punto: %s; the layout is not switched",
+        g_warning("Punto: %s; no layout is switched and no word converted in Wayland applications",
                   connection == nullptr ? "no session bus" : "the name org.punto.IBus is taken");
     }
 }

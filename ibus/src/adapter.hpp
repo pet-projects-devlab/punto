@@ -143,6 +143,8 @@ private:
     // The client is an application by itself, neither GNOME Shell nor unknown.
     [[nodiscard]] bool is_application() const;
     [[nodiscard]] EraseWay way() const;
+    // Whether characters of the field can be erased now. Else nothing may be replaced: the text would only be added.
+    [[nodiscard]] bool can_erase() const;
     void start_field();
     void end_field();
     // Asks for the wanted engine as soon as all output is sent.

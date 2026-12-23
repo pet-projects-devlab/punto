@@ -23,6 +23,7 @@ constexpr auto kSettled = 350ms;
 void leave_during_the_wait(Client& client) {
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     client.type("ab ghbdtn");
     client.hotkey();
     client.focus_out();
@@ -62,6 +63,7 @@ TEST_CASE("Hotkey converts the typed word") {
     Client client(name);
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     CHECK(client.type("ab ghbdtn"));
     CHECK(client.text == "ab ghbdtn");
     CHECK(client.hotkey());
@@ -75,6 +77,7 @@ TEST_CASE("Text waits for the confirmed erasing") {
     Client client(kShell, 100ms);
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     client.type("ab ghbdtn");
     client.hotkey();
     run_for(50ms);
@@ -87,6 +90,7 @@ TEST_CASE("Keys pressed during the wait follow the text") {
     Client client(kShell, 100ms);
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     client.type("ghbdtn");
     client.hotkey();
     CHECK_FALSE(client.key(IBUS_KEY_Shift_L, 0));
@@ -102,6 +106,7 @@ TEST_CASE("Wayland applications are never asked to delete text") {
     Client client(kShell, GENERATE(0ms, 100ms, 300ms), GENERATE(Client::Reports::All, Client::Reports::None));
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     const bool terminal = GENERATE(true, false);
     if (terminal) {
         client.purpose(IBUS_INPUT_PURPOSE_TERMINAL);
@@ -143,6 +148,7 @@ TEST_CASE("Engine destroyed while a replacement waits") {
     Client client(kShell, 200ms);
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     client.type("ghbdtn");
     client.hotkey();
     REQUIRE(activate("punto-ru"));
@@ -167,6 +173,7 @@ TEST_CASE("Application focused after the engine became active reports its text")
     Client client(kShell, 100ms);
     client.focus_in();
     run_for(30ms);
+    const Extension extension;
     client.type("ab ghbdtn");
     client.hotkey();
     CHECK(run_until([&] { return !client.commits().empty(); }));

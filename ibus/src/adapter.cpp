@@ -157,6 +157,11 @@ bool Adapter::pressed(const RawKey& key) {
         }
         return true;
     }
+    if (hotkey && !can_erase()) {
+        consumed_.push_back(key.keycode);
+        queue_.key_pressed();
+        return true;
+    }
     const bool consumed = controller_.press(*field_, press);
     send_commits();
     if (consumed) {
@@ -298,6 +303,10 @@ void Adapter::answer_expired() {
 }
 
 void Adapter::run_action(const Report& field) {
+    if (field.cursor == field.anchor && !can_erase()) {
+        cancel_action();  // it could only be an undo
+        return;
+    }
     const auto press = action_->press;
     const auto requested = requested_;
     const auto outdated_at = outdated_at_;
@@ -478,6 +487,10 @@ EraseWay Adapter::way() const {
     }
     // Never Direct for GNOME Shell: more characters than its copy of the text holds abort it.
     return is_application() && can_report_ && reports_text_ ? EraseWay::Direct : EraseWay::BackSpaces;
+}
+
+bool Adapter::can_erase() const {
+    return way() != EraseWay::BackSpaces || is_application() || host_.keys_arrive();
 }
 
 void Adapter::timer_expired(Timer timer) {

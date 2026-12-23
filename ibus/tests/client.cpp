@@ -268,6 +268,17 @@ void Caller::on_signal(GDBusConnection*, const gchar*, const gchar*, const gchar
     const gchar* text = nullptr;
     g_variant_get(arguments, "(&s)", &text);
     (name == "SwitchEngine" ? self->switches : self->refusals).emplace_back(text);
+    if (name == "SwitchEngine") {
+        self->asked_for(text);
+    }
+}
+
+Extension::Extension() {
+    REQUIRE(call("Attach").empty());
+}
+
+void Extension::asked_for(const std::string& engine) {
+    ibus_bus_set_global_engine_async(bus(), engine.c_str(), -1, nullptr, nullptr, nullptr);
 }
 
 std::string Caller::call(const char* name, const char* path, const char* interface, const char* method,

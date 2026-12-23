@@ -14,6 +14,7 @@ using namespace std::chrono_literals;
 namespace {
 
 const std::string kShell = "gnome-shell";
+const std::string kGtk = "gtk3-im:app";
 const std::string kNotAttached = "org.punto.IBus1.Error.NotAttached";
 
 // Converts the word `ghbdtn`; true when the text of the field ends with the converted word.
@@ -55,7 +56,7 @@ TEST_CASE("Facts end with the extension") {
     g_settings_set_strv(settings, "excluded-programs", excluded);
     g_settings_sync();
     run_for(300ms);  // the program watches the file of the settings
-    Client client(kShell);
+    Client client(kGtk);
     client.focus_in();
     REQUIRE(activate("punto-us"));
     Caller watcher;
@@ -113,7 +114,7 @@ TEST_CASE("Setting switches the engine off and on") {
         g_settings_sync();
         run_for(300ms);  // the program watches the file of the settings
     };
-    Client client(kShell);
+    Client client(kGtk);
     client.focus_in();
     REQUIRE(activate("punto-us"));
     set_enabled(false);
@@ -152,13 +153,14 @@ TEST_CASE("Missing schema means enabled") {
     client.focus_out();
     client.focus_in();
     REQUIRE(activate("punto-us"));
+    const Extension extension;
     CHECK(converts(client));
     kill(started, SIGTERM);
     CHECK(run_until([&] { return caller.engine_process() == 0; }));
 }
 
 TEST_CASE("Detached caller is not served") {
-    Client client(kShell);
+    Client client(kGtk);
     client.focus_in();
     REQUIRE(activate("punto-us"));
     Caller extension;

@@ -82,7 +82,7 @@ private:
 class Caller {
 public:
     Caller();
-    ~Caller() { leave(); }
+    virtual ~Caller() { leave(); }
     Caller(const Caller&) = delete;
     Caller& operator=(const Caller&) = delete;
 
@@ -99,6 +99,9 @@ public:
     std::vector<std::uint32_t> reads;
     std::vector<std::string> refusals;
 
+protected:
+    virtual void asked_for(const std::string&) {}
+
 private:
     static void on_signal(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* signal,
                           GVariant* arguments, gpointer data);
@@ -106,6 +109,15 @@ private:
                      GVariant* arguments, guint32* result);
 
     GDBusConnection* connection_;
+};
+
+// The attached Shell extension, which activates the engines it is asked for. The engine program must run already.
+class Extension : public Caller {
+public:
+    Extension();
+
+private:
+    void asked_for(const std::string& engine) override;
 };
 
 }  // namespace punto::ibus::test
