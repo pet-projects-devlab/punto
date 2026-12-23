@@ -377,6 +377,10 @@ void Adapter::set_primary(const std::string& text) {
     primary_ = text;
 }
 
+void Adapter::answer_expired() {}
+
+void Adapter::primary_read(std::uint32_t, std::chrono::steady_clock::time_point, bool, const std::string&) {}
+
 void Adapter::extension_gone() {
     program_.clear();
     primary_.clear();

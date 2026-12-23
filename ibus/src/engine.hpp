@@ -79,6 +79,9 @@ public:
     void stop_switch_limit() override { switch_limit_.stop(); }
     bool switch_engine(Layout layout) override { return switcher_(layout); }
     std::string decimal_separator() override;
+    bool read_primary(std::uint32_t) override { return false; }
+    void start_answer_limit() override {}
+    void stop_answer_limit() override {}
     void refuse(Refusal) override {}
 
 private:

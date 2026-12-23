@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace punto::ibus;
@@ -22,6 +23,9 @@ constexpr std::uint32_t kPause = 0xFF13;
 constexpr std::uint32_t kBreak = 0xFF6B;
 constexpr std::uint32_t kBackSpace = 0xFF08;
 constexpr std::uint32_t kShiftL = 0xFFE1;
+constexpr std::uint32_t kLeft = 0xFF51;
+constexpr std::uint32_t kEnd = 0xFF57;
+constexpr std::uint32_t kF12 = 0xFFC9;
 const std::string kShell = "gnome-shell";
 const std::string kGtk = "gtk3-im:app";
 
@@ -79,6 +83,19 @@ struct Fixture {
             CHECK_FALSE(adapter.key(engine, release(kShiftL, "", state)));
         }
         return pressed && released;
+    }
+    // The extension answers the latest request with a selection that changed `age` ago.
+    void answer(const std::string& text, std::chrono::milliseconds age = 0ms, bool too_long = false) {
+        adapter.primary_read(host.request, host.time - age, too_long, text);
+    }
+    // What the Shell does for a switch: the Russian engine takes over the context.
+    void finish_switch(const std::string& client = kShell) {
+        adapter.reset();
+        adapter.focus_out();
+        focus("fake", "/context/fake");
+        adapter.focus_out();
+        engine = Layout::Ru;
+        focus(client);
     }
     // The undo waits for this after the modifiers are released.
     void undo_time() {
@@ -404,15 +421,6 @@ struct Switched : Fixture {
         hotkey();
         first = finish();
     }
-    // What the Shell does for a switch: the Russian engine takes over the context.
-    void finish_switch(const std::string& client = kShell) {
-        adapter.reset();
-        adapter.focus_out();
-        focus("fake", "/context/fake");
-        adapter.focus_out();
-        engine = Layout::Ru;
-        focus(client);
-    }
     Lines first;
 };
 
@@ -723,9 +731,13 @@ struct Converted : Fixture {
         action();
         CHECK(host.take() == Lines{"commit привет", "switch ru"});
         report("привет");
-        adapter.focus_out();
-        engine = Layout::Ru;
-        focus(client);
+        finish_switch(client);
+    }
+    // The hotkey again; the extension answers that nothing is selected, or what was selected before.
+    void again(std::uint32_t state = key_state::kShift) {
+        action(state);
+        CHECK(host.take() == Lines{"read 1"});
+        answer("ghbdtn", 10ms);
     }
 };
 
@@ -735,9 +747,19 @@ TEST_CASE("Same hotkey undoes the action") {
     Converted f;
     CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
     CHECK(f.adapter.key(f.engine, release(kPause, "", key_state::kShift)));
-    f.undo_time();
-    CHECK(f.host.take().empty());
-    CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+    CHECK(f.host.take() == Lines{"read 1"});
+    SECTION("answered before the release of Shift") {
+        f.answer("");
+        f.undo_time();
+        CHECK(f.host.take().empty());
+        CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+    }
+    SECTION("answered after it") {
+        CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+        f.undo_time();
+        CHECK(f.host.take().empty());
+        f.answer("");
+    }
     f.undo_time();
     CHECK(f.host.take() == Lines{"backspace 6"});
     f.report("");
@@ -746,7 +768,7 @@ TEST_CASE("Same hotkey undoes the action") {
 
 TEST_CASE("Undo in an XWayland field erases directly") {
     Converted f(kGtk);
-    f.action();
+    f.again();
     f.undo_time();
     CHECK(f.finish() == Lines{"delete 6", "commit ghbdtn", "switch us"});
 }
@@ -756,13 +778,13 @@ TEST_CASE("Other key ends the undo") {
     SECTION("pressed before the hotkey") {
         f.tap('x', "x");
         f.report("приветx");
-        f.action();
+        f.again();
     }
     SECTION("pressed while the undo waits") {
-        f.action();
+        f.again();
         f.tap('x', "x");
     }
-    SECTION("another hotkey") { f.action(key_state::kControl); }
+    SECTION("another hotkey") { f.again(key_state::kControl); }
     f.undo_time();
     CHECK(f.finish().empty());
 }
@@ -811,6 +833,32 @@ TEST_CASE("Too long text is refused") {
         f.action();
         CHECK(f.finish() == Lines{"refuse too-long"});
     }
+    SECTION("answer") {
+        f.report("ab");
+        f.action();
+        CHECK(f.host.take() == Lines{"read 1"});
+        SECTION("said to be too long") { f.answer("", 0ms, true); }
+        SECTION("longer than told") { f.answer(std::string(3901, 'f')); }
+        SECTION("with a result that is too long") { f.answer(std::string(1951, 'f')); }
+        CHECK(f.finish() == Lines{"refuse too-long"});
+        CHECK_FALSE(f.host.answer_limit);
+        f.action();
+        f.answer("");
+        f.undo_time();
+        CHECK(f.finish() == Lines{"read 2"});
+        // The selection was not used, so it still counts.
+        f.action(key_state::kAlt);
+        f.host.take();
+        f.answer("gh", 2ms);
+        CHECK(f.finish() == Lines{"commit GH"});
+    }
+    SECTION("outdated answer that is too long") {
+        f.report("ab");
+        f.tap('x', "x");
+        f.action();
+        f.answer("", 1ms, true);
+        CHECK(f.finish() == Lines{"read 1"});
+    }
     SECTION("result") {
         f.select(std::string(1951, 'f'));
         f.action();
@@ -822,8 +870,9 @@ TEST_CASE("Too long text is refused") {
         SECTION("nothing is undone") {
             f.report(std::string(1951, 'f'));
             f.action();
+            f.answer("");
             f.undo_time();
-            CHECK(f.finish().empty());
+            CHECK(f.finish() == Lines{"read 1"});
         }
     }
 }
@@ -849,4 +898,258 @@ TEST_CASE("No message where Punto does not work") {
     CHECK(f.action() == consumed);
     f.undo_time();
     CHECK(f.finish().empty());
+}
+
+TEST_CASE("Reported selection is not asked for") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.select("ghbdtn");
+    f.action();
+    CHECK(f.finish() == Lines{"commit привет", "switch ru"});
+    CHECK_FALSE(f.host.answer_limit);
+}
+
+TEST_CASE("Selection is read only for a hotkey") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.type("ghbdtn");
+    f.report("ghbdtn");
+    for (int i = 0; i < 3; ++i) {
+        f.tap(kLeft, "", key_state::kShift);
+    }
+    f.tap('c', "", key_state::kControl);
+    f.type("ghbdtn");
+    f.hotkey();
+    f.finish();
+    f.finish_switch();
+    SECTION("password field") { f.adapter.purpose(Purpose::Password); }
+    SECTION("terminal") { f.adapter.purpose(Purpose::Terminal); }
+    SECTION("LibreOffice") { f.adapter.set_program("libreoffice-writer"); }
+    SECTION("excluded program") {
+        f.adapter.set_program("firefox");
+        f.adapter.configure({}, {.enabled = true, .excluded_programs = {"firefox"}});
+    }
+    SECTION("Punto is off") { f.adapter.configure({}, {.enabled = false, .excluded_programs = {}}); }
+    f.report("ghbdtn");
+    for (const auto state : {key_state::kShift, key_state::kAlt, key_state::kControl}) {
+        f.action(state);
+    }
+    CHECK(f.host.request == 0);
+}
+
+TEST_CASE("Late answer is ignored") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.action();
+    CHECK(f.host.answer_limit);
+    f.adapter.answer_expired();
+    f.action();
+    CHECK(f.finish() == Lines{"read 1", "refuse no-answer", "read 2"});
+    f.adapter.primary_read(1, f.host.time, false, "vbh");
+    CHECK(f.finish().empty());
+    f.adapter.primary_read(2, f.host.time, false, "ghbdtn");
+    CHECK(f.finish() == Lines{"commit привет", "switch ru"});
+    f.adapter.primary_read(2, f.host.time, false, "ghbdtn");
+    CHECK(f.finish().empty());
+}
+
+TEST_CASE("Selection from before the last key or focus does not count") {
+    Fixture f;
+    f.host.attached = true;
+    f.adapter.configure({}, {.enabled = true, .excluded_programs = {"kitty"}});
+    f.focus();
+    SECTION("key") {
+        f.report("ab");
+        f.host.time += 1ms;
+        f.tap('x', "x");
+    }
+    SECTION("focus") {
+        f.adapter.focus_out();
+        f.host.time += 1ms;
+        f.focus();
+    }
+    SECTION("focus while the program is not known yet") {
+        f.adapter.set_program("kitty");
+        f.focus();
+        f.adapter.focus_out();
+        f.host.time += 1ms;
+        f.focus();
+        f.adapter.set_program("gedit");
+    }
+    f.report("ab");
+    f.action();
+    f.answer("ghbdtn", 3ms);  // before the key and the last focus
+    CHECK(f.finish() == Lines{"read 1"});
+    f.action();
+    f.answer("ghbdtn");
+    CHECK(f.finish() == Lines{"read 2", "commit привет", "switch ru"});
+}
+
+TEST_CASE("Selection from before a click does not count") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.host.time += 1s;
+    const auto age = GENERATE(60ms, 40ms);
+    f.adapter.reset();
+    f.action();  // 1 ms later
+    f.answer("ghbdtn", age + 1ms);
+    CHECK(f.finish() == (age == 60ms ? Lines{"read 1"} : Lines{"read 1", "commit привет", "switch ru"}));
+}
+
+TEST_CASE("Outdated report of a selection does not count") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.select("ghbdtn");
+    f.host.time += 1ms;
+    f.tap(kEnd);
+    f.action();
+    CHECK(f.host.take() == Lines{"read 1"});
+    SECTION("nothing selected") {
+        f.answer("");
+        CHECK(f.finish().empty());
+    }
+    SECTION("something else selected") {
+        f.answer("vbh");
+        CHECK(f.finish() == Lines{"commit мир", "switch ru"});
+    }
+}
+
+TEST_CASE("Selection repeated from the previous field does not count") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.select("ghbdtn");
+    f.adapter.focus_out();
+    f.focus();
+    f.select("ghbdtn");
+    f.action();
+    CHECK(f.host.take() == Lines{"read 1"});
+    f.answer("");
+    CHECK(f.finish().empty());
+    // The field has sent another report, so the same one is its own.
+    f.report("ghbdtn");
+    f.select("ghbdtn");
+    f.action();
+    CHECK(f.finish() == Lines{"commit привет", "switch ru"});
+}
+
+TEST_CASE("Keys pressed before the answer follow the action") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.action();
+    CHECK(f.host.take() == Lines{"read 1"});
+    SECTION("text") {
+        CHECK_FALSE(f.type(" z"));
+        CHECK(f.host.take().empty());
+        f.answer("ghbdtn");
+        CHECK(f.finish() == Lines{"commit привет", "key  ", "release  ", "key z", "release z", "switch ru"});
+    }
+    SECTION("a hotkey among them starts the next action") {
+        Hotkeys hotkeys;
+        hotkeys.of[2] = {{kF12, {}}};
+        f.answer("");
+        f.adapter.configure(hotkeys, {});
+        f.action();
+        f.tap(kF12);
+        f.type("x");
+        f.answer("ghbdtn");
+        CHECK(f.host.take() == Lines{"read 2", "commit привет", "switch ru"});
+        f.type("y");
+        f.finish_switch();
+        CHECK(f.host.take() == Lines{"read 3"});
+        f.answer("");
+        CHECK(f.host.take() == Lines{"key x", "release x", "key y", "release y"});
+    }
+    SECTION("a letter cancels an undo that waits for Shift") {
+        f.answer("vbh");
+        f.report("мир");
+        f.finish_switch();
+        f.host.take();
+        CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+        CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+        f.type("x");
+        f.answer("");
+        f.undo_time();
+        CHECK(f.finish() == Lines{"read 2", "key x", "release x"});
+    }
+}
+
+TEST_CASE("Action waits for a running replacement") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.type("ghbdtn");
+    f.report("ghbdtn");
+    f.hotkey();
+    CHECK(f.host.take() == Lines{"backspace 6"});
+    // Neither is a shortcut that passes.
+    const auto [state, result] = GENERATE(std::pair{key_state::kAlt, "commit GHBDTN"},
+                                          std::pair{key_state::kControl, "commit privet"});
+    CHECK(f.action(state));
+    CHECK(f.host.take() == (state == key_state::kAlt ? Lines{"key ffe3", "release ffe3"} : Lines{}));
+    f.report("");
+    CHECK(f.host.take() == Lines{"commit привет", "switch ru"});
+    f.finish_switch();
+    CHECK(f.host.take() == Lines{"read 1"});
+    f.host.time += 1ms;
+    f.answer(state == key_state::kAlt ? "ghbdtn" : "привет");
+    CHECK(f.finish() == Lines{result});
+}
+
+TEST_CASE("Events that cancel an action") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.action();
+    f.type("x");
+    CHECK(f.host.take() == Lines{"read 1"});
+    Lines output{"key x", "release x"};
+    SECTION("shortcut") { CHECK(f.tap('c', "", key_state::kControl)); }
+    SECTION("reset") { f.adapter.reset(); }
+    SECTION("settings") { f.adapter.configure({}, {}); }
+    SECTION("the extension leaves") { f.adapter.extension_gone(); }
+    SECTION("focus loss") {
+        f.adapter.focus_out();
+        output.clear();
+    }
+    CHECK_FALSE(f.host.answer_limit);
+    f.answer("ghbdtn");
+    f.undo_time();
+    CHECK(f.finish() == output);
+}
+
+TEST_CASE("Missing answer is refused") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.action();
+    f.type("x");
+    CHECK(f.host.answer_limit);
+    f.adapter.answer_expired();
+    CHECK(f.finish() == Lines{"read 1", "refuse no-answer", "key x", "release x"});
+}
+
+TEST_CASE("Primary selection is used once") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.report("ab");
+    f.action(key_state::kControl);
+    f.answer("привет");
+    CHECK(f.finish() == Lines{"read 1", "commit privet"});
+    f.type("x");
+    f.action(key_state::kControl);
+    f.answer("");
+    CHECK(f.finish() == Lines{"read 2"});
 }

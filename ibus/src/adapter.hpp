@@ -43,6 +43,12 @@ public:
     virtual bool switch_engine(Layout layout) = 0;
     // The one numbers are read with.
     virtual std::string decimal_separator() = 0;
+    // Asks the Shell extension for the primary selection; the answer comes with Adapter::primary_read(). False
+    // when none is attached.
+    virtual bool read_primary(std::uint32_t request) = 0;
+    // 1 s, then Adapter::answer_expired().
+    virtual void start_answer_limit() = 0;
+    virtual void stop_answer_limit() = 0;
     // Tells the user why nothing happened.
     virtual void refuse(Refusal reason) = 0;
 };
@@ -68,6 +74,7 @@ public:
     void timer_expired(Timer timer);
     void wait_expired();
     void switch_expired();
+    void answer_expired();
 
     // Every change ends what is going on.
     void configure(Hotkeys hotkeys, Settings settings);
@@ -78,6 +85,9 @@ public:
     // Facts told by the Shell extension; kept in memory only.
     void set_program(const std::string& program);
     void set_primary(const std::string& text);
+    // The primary selection and the time of its last change; `too_long` when the text is left out for that.
+    void primary_read(std::uint32_t request, std::chrono::steady_clock::time_point changed, bool too_long,
+                      const std::string& text);
     void extension_gone();
 
     // Port, for the controller.

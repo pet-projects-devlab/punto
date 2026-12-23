@@ -22,7 +22,9 @@ public:
     std::optional<std::chrono::milliseconds> wait;
     std::map<Timer, std::chrono::microseconds> timers;
     bool switch_limit = false;
+    bool answer_limit = false;
     bool attached = false;
+    std::uint32_t request = 0;  // the latest one for the primary selection
     std::string separator = ".";
 
     void commit(const std::string& text) override { log.push_back("commit " + text); }
@@ -45,6 +47,15 @@ public:
         return attached;
     }
     std::string decimal_separator() override { return separator; }
+    bool read_primary(std::uint32_t number) override {
+        if (attached) {
+            request = number;
+            log.push_back("read " + std::to_string(number));
+        }
+        return attached;
+    }
+    void start_answer_limit() override { answer_limit = true; }
+    void stop_answer_limit() override { answer_limit = false; }
     void refuse(Refusal reason) override {
         log.emplace_back(reason == Refusal::Program   ? "refuse program"
                          : reason == Refusal::TooLong ? "refuse too-long"
