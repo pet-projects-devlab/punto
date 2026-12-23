@@ -1,5 +1,7 @@
 #include "adapter.hpp"
 
+#include <punto/programs.hpp>
+
 #include <algorithm>
 #include <utility>
 
@@ -18,11 +20,74 @@ constexpr const char* kShell = "gnome-shell";
 constexpr const char* kNobody = "fake";
 // GTK under XWayland resets the field about 2 ms after a BackSpace or an own output.
 constexpr std::chrono::milliseconds kOwnResetTime = 50ms;
+// A held key repeats its press more often than this.
+constexpr std::chrono::milliseconds kRepeatTime = 1s;
+// The longest text replaced: a message of Wayland holds 4096 bytes, and one commit has to do. Applications cut
+// the text they report at about the same length.
+constexpr std::size_t kMaxBytes = 3900;
 
 Modifiers modifiers(std::uint32_t state) {
     using namespace key_state;
     return Modifiers{(state & kControl) != 0, (state & kAlt) != 0, (state & kShift) != 0,
                      (state & (kMod4 | kSuper)) != 0};
+}
+
+// The modifiers still held after the release of `key`.
+Modifiers still_held(const RawKey& key) {
+    auto held = modifiers(key.state);
+    switch (key.keyval) {
+        case 0xFFE1:  // Shift, left and right
+        case 0xFFE2:
+            held.shift = false;
+            break;
+        case 0xFFE3:  // Control
+        case 0xFFE4:
+            held.ctrl = false;
+            break;
+        case 0xFFE7:  // Meta, which is Alt with Shift, and Alt
+        case 0xFFE8:
+        case 0xFFE9:
+        case 0xFFEA:
+            held.alt = false;
+            break;
+        case 0xFFEB:  // Super
+        case 0xFFEC:
+            held.super = false;
+            break;
+        default:
+            break;
+    }
+    return held;
+}
+
+bool is_selection_hotkey(const std::optional<Hotkey>& hotkey) {
+    return hotkey && *hotkey != Hotkey::ConvertWord;
+}
+
+// LibreOffice of any package. Its first read of a selection freezes what it tells of it.
+bool is_libre_office(std::string program) {
+    std::ranges::transform(program, program.begin(),
+                           [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    return program.find("libreoffice") != std::string::npos || program.starts_with("soffice");
+}
+
+// Byte offset of the character at `position`.
+std::size_t offset(const std::string& text, std::size_t position) {
+    std::size_t at = 0;
+    for (; at < text.size(); ++at) {
+        if ((static_cast<unsigned char>(text[at]) & 0xC0U) != 0x80U && position-- == 0) {
+            break;
+        }
+    }
+    return at;
+}
+
+// Whether the selection is too long, or may be longer than the report tells.
+bool too_long(const Report& report) {
+    const auto begin = offset(report.text, std::min(report.cursor, report.anchor));
+    const auto end = offset(report.text, std::max(report.cursor, report.anchor));
+    return end - begin > kMaxBytes ||
+           (begin != end && report.text.size() > kMaxBytes && (begin == 0 || end == report.text.size()));
 }
 
 }  // namespace
@@ -31,9 +96,31 @@ Adapter::Adapter(Host& host) : host_(host), queue_(host), controller_(*this) {}
 
 bool Adapter::key(Layout engine, const RawKey& key) {
     engine_ = engine;
-    const bool consumed = key.released() ? released(key) : pressed(key);
+    const bool consumed = key.released() ? released(key) : repeats(key) || pressed(key);
     request_switch();
     return consumed;
+}
+
+bool Adapter::works() const {
+    return field_ && purpose_ != Purpose::Password && settings_.enabled &&
+           !is_listed(settings_.excluded_programs, program_);
+}
+
+bool Adapter::unsafe() const {
+    return purpose_ == Purpose::Terminal || is_libre_office(program_) || !reports_text_;
+}
+
+bool Adapter::repeats(const RawKey& key) {
+    const auto now = host_.now();
+    const auto last = std::exchange(held_hotkey_, std::nullopt);
+    if (!works()) {
+        return false;
+    }
+    const bool repeated = last && last->code == key.keycode && now - last->pressed <= kRepeatTime;
+    if (repeated || is_selection_hotkey(hotkeys_.match(key.keyval, modifiers(key.state)))) {
+        held_hotkey_ = HeldHotkey{key.keycode, now};
+    }
+    return repeated;
 }
 
 bool Adapter::pressed(const RawKey& key) {
@@ -43,8 +130,28 @@ bool Adapter::pressed(const RawKey& key) {
     }
     const auto held = modifiers(key.state);
     const KeyInput input{key.keyval, held.ctrl, held.alt, held.super, key.text};
-    const KeyPress press{input, hotkeys_.match(key.keyval, held), static_cast<int>(key.keycode), false, held};
-    if (controller_.press(*field_, press)) {
+    const auto hotkey = works() ? hotkeys_.match(key.keyval, held) : std::nullopt;
+    const KeyPress press{input, hotkey, static_cast<int>(key.keycode), false, held};
+    if (is_selection_hotkey(hotkey)) {
+        consumed_.push_back(key.keycode);
+        queue_.key_pressed();
+        if (held.alt && !held.ctrl) {
+            // An application would open its menu for the lone Alt.
+            host_.send_key(RawKey{kControlL, kControlLCode, 0, {}});
+            host_.send_key(RawKey{kControlL, kControlLCode, key_state::kControl | key_state::kRelease, {}});
+        }
+        if (unsafe()) {
+            host_.refuse(Refusal::Program);
+        } else if (too_long(*report_)) {
+            host_.refuse(Refusal::TooLong);
+        } else {
+            run(press, *report_);
+        }
+        return true;
+    }
+    const bool consumed = controller_.press(*field_, press);
+    send_commits();
+    if (consumed) {
         consumed_.push_back(key.keycode);
         queue_.key_pressed();
         return true;
@@ -63,10 +170,38 @@ bool Adapter::pressed(const RawKey& key) {
 }
 
 bool Adapter::released(const RawKey& key) {
+    if (held_hotkey_ && held_hotkey_->code == key.keycode) {
+        held_hotkey_.reset();
+    }
+    controller_.release(still_held(key));
     if (std::erase(consumed_, key.keycode) > 0) {
         return true;
     }
     return queue_.hold(key);
+}
+
+void Adapter::run(const KeyPress& press, const Report& field) {
+    const auto requested = requested_;
+    const auto wanted = wanted_;
+    running_on_ = field;
+    controller_.reported(*field_);  // so that it takes the report as a new one
+    send_commits();
+    static_cast<void>(controller_.press(*field_, press));  // consumed in any case
+    running_on_.reset();
+    if (commits_.size() > kMaxBytes) {
+        commits_.clear();
+        requested_ = requested;
+        wanted_ = wanted;
+        controller_.reset();
+        host_.refuse(Refusal::TooLong);
+    }
+    send_commits();
+}
+
+void Adapter::send_commits() {
+    if (!commits_.empty()) {
+        queue_.commit(std::exchange(commits_, {}));
+    }
 }
 
 void Adapter::focus_in(Layout engine, const FieldInfo& field) {
@@ -101,6 +236,7 @@ void Adapter::focus_in(Layout engine, const FieldInfo& field) {
 void Adapter::start_field() {
     field_ = std::to_string(++fields_);
     reports_text_ = false;
+    held_hotkey_.reset();
     queue_.focus_in(way());
     controller_.focus_in(*field_);
 }
@@ -120,6 +256,7 @@ void Adapter::end_field() {
     // The queue first: it drops the text the controller then still commits.
     queue_.focus_out();
     controller_.focus_out(*field_);
+    send_commits();
     field_.reset();
     report_.reset();
     requested_.reset();
@@ -182,6 +319,7 @@ EraseWay Adapter::way() const {
 
 void Adapter::timer_expired(Timer timer) {
     controller_.timer_expired(timer);
+    send_commits();
     request_switch();
 }
 
@@ -225,7 +363,9 @@ void Adapter::end_switch() {
 
 void Adapter::configure(Hotkeys hotkeys, Settings settings) {
     hotkeys_ = std::move(hotkeys);
+    settings_ = settings;
     controller_.configure(std::move(settings));
+    send_commits();
     request_switch();
 }
 
@@ -244,7 +384,7 @@ void Adapter::extension_gone() {
 
 void Adapter::commit(const FieldId& field, const std::string& text) {
     if (exists(field)) {
-        queue_.commit(text);
+        commits_ += text;
     }
 }
 
@@ -254,8 +394,7 @@ void Adapter::erase(const FieldId& field, std::size_t count) {
 }
 
 void Adapter::tap_control(const FieldId&) {
-    host_.send_key(RawKey{kControlL, kControlLCode, 0, {}});
-    host_.send_key(RawKey{kControlL, kControlLCode, key_state::kControl | key_state::kRelease, {}});
+    // Done at the press of the hotkey already.
 }
 
 void Adapter::switch_layout(const FieldId&, Layout layout) {
@@ -265,6 +404,8 @@ void Adapter::switch_layout(const FieldId&, Layout layout) {
 
 void Adapter::start_timer(Timer timer, std::chrono::microseconds delay) {
     if (timer == Timer::Commit) {
+        // A text committed before belongs to an earlier erasing.
+        send_commits();
         if (const auto count = std::exchange(erasing_, 0); count > 0) {
             queue_.erase(count, std::chrono::duration_cast<std::chrono::milliseconds>(delay));
         }
@@ -299,7 +440,10 @@ bool Adapter::password(const FieldId& field) {
 }
 
 std::optional<Report> Adapter::report(const FieldId& field) {
-    return exists(field) ? report_ : std::nullopt;
+    if (!exists(field)) {
+        return std::nullopt;
+    }
+    return running_on_ ? running_on_ : report_;
 }
 
 std::string Adapter::primary(const FieldId& field) {

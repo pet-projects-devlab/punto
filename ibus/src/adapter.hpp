@@ -99,6 +99,16 @@ public:
 private:
     [[nodiscard]] bool pressed(const RawKey& key);
     [[nodiscard]] bool released(const RawKey& key);
+    // Whether the press only repeats that of the selection hotkey pressed last; notes a new one.
+    [[nodiscard]] bool repeats(const RawKey& key);
+    // Whether hotkeys work in the focused field.
+    [[nodiscard]] bool works() const;
+    // Whether an action in the field might lose or misplace text.
+    [[nodiscard]] bool unsafe() const;
+    // Lets the controller act on the selection of `field`.
+    void run(const KeyPress& press, const Report& field);
+    // Passes what the controller committed during an event to the queue, as one text.
+    void send_commits();
     // The client is an application by itself, neither GNOME Shell nor unknown.
     [[nodiscard]] bool is_application() const;
     [[nodiscard]] EraseWay way() const;
@@ -113,6 +123,7 @@ private:
     OutputQueue queue_;
     Controller controller_;
     Hotkeys hotkeys_;
+    Settings settings_;
 
     // The focused field; all Wayland applications share one context, so every focus-in counts as a new one.
     std::optional<FieldId> field_;
@@ -132,6 +143,14 @@ private:
     enum class HeldBack { Reset, FocusOut };
     std::vector<HeldBack> held_back_;  // since then
 
+    // The selection hotkey pressed last, until its release, another key or a new field.
+    struct HeldHotkey {
+        std::uint32_t code = 0;
+        std::chrono::steady_clock::time_point pressed;  // the latest press, repeated ones included
+    };
+    std::optional<HeldHotkey> held_hotkey_;
+    std::optional<Report> running_on_;  // what the controller is told of the field during run()
+    std::string commits_;               // of the controller, not yet passed to the queue
     std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue
     bool text_follows_ = false;     // the timer of the text runs
     std::vector<std::uint32_t> consumed_;  // codes of the pressed hotkeys: their releases are consumed as well
