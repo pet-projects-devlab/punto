@@ -3,7 +3,7 @@
 # focused window there and restart its session.
 #
 # PUNTO_GNOME_SSH is the command that reaches the machine, e.g. "ssh user@vm". Needed there: sudo without
-# password, automatic login, cmake, ninja, g++, libibus-1.0-dev, python3-evdev, and a user that may write to
+# password, automatic login, cmake, ninja, g++, libibus-1.0-dev, python3-evdev, xterm for one part, and a user that may write to
 # /dev/uinput.
 #
 # Usage, from the checkout root:

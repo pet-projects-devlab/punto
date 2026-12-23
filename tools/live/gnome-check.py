@@ -20,6 +20,21 @@ gnome-check.py [part...]
   program    the names of the focused programs that the engine gets
   menu       the switch in the menu of the indicator
   lock       lock screen and back
+  editor-selection firefox-selection gtk3-selection xwayland-selection
+             10 words selected and converted with Shift+Pause, each restored by the same hotkey
+  actions    the other three actions and their undo in GNOME Text Editor and Firefox
+  selection-stopped
+             5 conversions with the application stopped for 400 ms at the hotkey and text typed meanwhile
+  selection-long
+             selections of 3800 and 4500 bytes in GNOME Text Editor and Firefox
+  selection-refused
+             gnome-terminal, xterm and LibreOffice Writer stay unchanged and the message appears; needs xterm
+  selection-click
+             5 times a double click on a word in Firefox, a click elsewhere and the hotkey
+  selection-focus
+             a selection in a file opened just now, and one that ended after another window had the focus
+  exception  the switch for the focused program in the menu
+  region     a number with the decimal separator of the region ru_RU.UTF-8, which must be installed
   bare       only for gnome.sh bare
 Without parts: all except first and bare.
 """
@@ -80,40 +95,56 @@ class Pointer:
         time.sleep(1)
 
     def click(self, name):
-        import gi
-        gi.require_version('Atspi', '2.0')
-        from gi.repository import Atspi
-        desktop = Atspi.get_desktop(0)
-        shells = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
-        found, size = None, None
-
-        def walk(node):
-            nonlocal found, size
-            if node is None:
-                return
-            box = node.get_extents(Atspi.CoordType.SCREEN) if node.get_component_iface() else None
-            if box and size is None and box.width > 600:
-                size = (box.width, box.height)
-            if not found and node.get_name() == name and box and box.width > 0 \
-                    and node.get_state_set().contains(Atspi.StateType.SHOWING):
-                found = box
-            for i in range(node.get_child_count()):
-                walk(node.get_child_at_index(i))
-
-        for shell in shells:
-            if shell is not None and shell.get_name() == 'gnome-shell':
-                walk(shell)
-        if not found or not size:
+        box, size = find_in_shell(name)
+        if not box:
             sys.exit(f'{name!r} is not on the screen')
-        self.device.write(e.EV_ABS, e.ABS_X, round((found.x + found.width / 2) * self.RANGE / size[0]))
-        self.device.write(e.EV_ABS, e.ABS_Y, round((found.y + found.height / 2) * self.RANGE / size[1]))
+        self.click_at(box.x + box.width / 2, box.y + box.height / 2, size)
+        time.sleep(0.7)
+
+    def click_at(self, x, y, size, count=1):
+        self.device.write(e.EV_ABS, e.ABS_X, round(x * self.RANGE / size[0]))
+        self.device.write(e.EV_ABS, e.ABS_Y, round(y * self.RANGE / size[1]))
         self.device.syn()
         time.sleep(0.3)
-        for value in (1, 0):
+        for value in (1, 0) * count:
             self.device.write(e.EV_KEY, e.BTN_LEFT, value)
             self.device.syn()
             time.sleep(0.05)
-        time.sleep(0.7)
+
+
+def accessible(application):
+    """The root of the accessible elements of a running application."""
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        node = desktop.get_child_at_index(i)
+        if node is not None and node.get_name() == application:
+            return Atspi, node
+    return Atspi, None
+
+
+def find_in_shell(name):
+    """The box of a visible element of the Shell with this accessible name, if any, and the size of the screen."""
+    Atspi, shell = accessible('gnome-shell')
+    found, size = None, None
+
+    def walk(node):
+        nonlocal found, size
+        if node is None:
+            return
+        box = node.get_extents(Atspi.CoordType.SCREEN) if node.get_component_iface() else None
+        if box and size is None and box.width > 600:
+            size = (box.width, box.height)
+        if not found and node.get_name() == name and box and box.width > 0 \
+                and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            found = box
+        for i in range(node.get_child_count()):
+            walk(node.get_child_at_index(i))
+
+    walk(shell)
+    return found, size
 
 
 def output(*command):
@@ -150,6 +181,10 @@ class App:
     def text(self):
         raise NotImplementedError
 
+    def peek(self):
+        """The text now, read without any key: a key would end the undo."""
+        return self.text()
+
     def run(self, *command, **environment):
         self.process = subprocess.Popen(command, env={**os.environ, **environment}, start_new_session=True,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -174,6 +209,21 @@ class Editor(App):
         subprocess.run(['gsettings', 'set', 'org.gnome.TextEditor', 'restore-session', 'false'], check=True)
         self.run('gnome-text-editor', str(self.file))
         time.sleep(3)
+
+    def peek(self):
+        Atspi, root = accessible('gnome-text-editor')
+        found = []
+
+        def walk(node):
+            if node is None:
+                return
+            if node.get_role() == Atspi.Role.TEXT and node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                found.append(Atspi.Text.get_text(node, 0, Atspi.Text.get_character_count(node)))
+            for i in range(node.get_child_count()):
+                walk(node.get_child_at_index(i))
+
+        walk(root)
+        return found[0].rstrip('\n') if found else None
 
     def text(self):
         # Now and then the editor ignores the first Ctrl+S; said aloud, so that a lost key cannot hide here.
@@ -231,32 +281,51 @@ class Writer(App):
 class Gtk3(App):
     """A GTK3 text field under XWayland, connected to IBus by itself."""
     process_name = 'punto-gtk3.py'
+    environment = {'GDK_BACKEND': 'x11', 'GTK_IM_MODULE': 'ibus'}
 
     def start(self, text):
         self.file = pathlib.Path('/tmp/punto-gtk3.txt')
-        self.file.write_text('')
+        self.file.write_text(text)
         script = pathlib.Path('/tmp/punto-gtk3.py')
         script.write_text(f'''
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk
 window, view = Gtk.Window(title='punto'), Gtk.TextView()
+view.get_buffer().set_text(open('{self.file}').read())
 view.get_buffer().connect('changed', lambda b: open('{self.file}', 'w').write(b.get_property('text')))
 window.add(view); window.set_default_size(500, 300); window.show_all(); view.grab_focus(); Gtk.main()
 ''')
-        self.run('python3', str(script), GDK_BACKEND='x11', GTK_IM_MODULE='ibus')
+        self.run('python3', str(script), **self.environment)
         time.sleep(3)
 
     def text(self):
         return self.file.read_text()
 
 
+class Gtk3Wayland(Gtk3):
+    """The same as a Wayland application."""
+    environment = {'GDK_BACKEND': 'wayland', 'GTK_IM_MODULE': 'wayland'}
+
+
+class Xterm(Terminal):
+    process_name = '^xterm'
+
+    def start(self, text):
+        self.file = pathlib.Path('/tmp/punto-terminal.txt')
+        self.file.write_text('')
+        self.run('xterm', '-e', f'cat > {self.file}', XMODIFIERS='@im=ibus')
+        time.sleep(3)
+
+
 class Firefox(App):
     process_name = '/snap/firefox/.*/firefox'
     field = '<textarea id=f rows=10 cols=80 autofocus></textarea>'
     value = ''
+    options = ()
 
     def start(self, text):
+        self.value = text
         profile = HOME / 'snap/firefox/common/punto-check'
         profile.mkdir(parents=True, exist_ok=True)
         (profile / 'user.js').write_text(''.join(f'user_pref("{name}", {value});\n' for name, value in {
@@ -276,6 +345,7 @@ class Firefox(App):
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.end_headers()
                 self.wfile.write(f'''<!doctype html>{app.field}<script>
+f.value = {text!r}
 f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.encode())
 
             def do_POST(self):
@@ -288,7 +358,7 @@ f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.enco
 
         self.server = http.server.HTTPServer(('127.0.0.1', 0), Page)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.run('firefox', '--profile', str(profile), '--new-instance',
+        self.run('firefox', '--profile', str(profile), '--new-instance', *self.options,
                  f'http://127.0.0.1:{self.server.server_port}/')
         time.sleep(9)
 
@@ -299,6 +369,12 @@ f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.enco
     def close(self):
         super().close()
         self.server.shutdown()
+
+
+class FirefoxFullscreen(Firefox):
+    """The field begins in the corner of the screen."""
+    field = '<body style="margin:0"><textarea id=f rows=10 cols=40 autofocus style="font:40px monospace;border:0"></textarea>'
+    options = ('--kiosk',)
 
 
 class FirefoxPassword(Firefox):
@@ -501,6 +577,231 @@ def menu():
         app.close()
 
 
+def select_word():
+    keyboard.chord('leftctrl', 'leftshift', 'left')
+    time.sleep(0.25)
+
+
+def shift_pause():
+    keyboard.chord('leftshift', 'pause')
+    time.sleep(0.6)
+
+
+def selection(name, app_class):
+    app = app_class()
+    converted, restored, details = 0, 0, []
+    for i in range(WORDS):
+        before = (WORD + ' ') * i
+        keyboard.type(WORD)
+        select_word()
+        steps = []
+        for expected, source in ((CONVERTED, 'punto-ru'), (WORD, 'punto-us')):
+            shift_pause()
+            text, current = app.peek(), layout()
+            steps.append(text == before + expected and current == source)
+            if not steps[-1]:
+                details.append((text, current))
+        converted += steps[0]
+        restored += all(steps)
+        keyboard.type(' ')
+        if details:
+            break  # the text before the next words would not be the expected one
+    report(f'{name}: {converted} of {WORDS} selections converted, {restored} of {WORDS} restored',
+           converted == restored == WORDS, repr(details) if details else '')
+    app.close()
+
+
+def actions():
+    for name, app_class in (APPS['editor'], APPS['firefox']):
+        app = app_class()
+        for number, (selected, hotkey, result) in enumerate((
+                (WORD, ('leftalt', 'pause'), WORD.upper()),
+                ('privet', ('leftctrl', 'pause'), CONVERTED),
+                ('247', ('leftctrl', 'leftshift', 'pause'), 'Two hundred forty-seven'))):
+            before = app.peek() or ''
+            keyboard.type(selected)
+            select_word()
+            for what, expected in (('', result), (', undone', selected)):
+                keyboard.chord(*hotkey)
+                time.sleep(0.6)
+                expect(f'{name}: {"+".join(hotkey)}{what}', app.peek(), before + expected)
+            # With a menu open this would not arrive.
+            keyboard.type(' x ')
+            time.sleep(0.3)
+            expect(f'{name}: typing after it', (app.peek() or '').rstrip(), f'{before}{selected} x')
+        expect(f'{name}: layout', layout(), 'punto-us')
+        app.close()
+
+
+def selection_stopped():
+    for name, app_class in (APPS['editor'], APPS['firefox']):
+        app = app_class()
+        right, details = 0, []
+        for _ in range(5):
+            set_layout('punto-us')
+            keyboard.type(WORD)
+            select_word()
+            app.signal(signal.SIGSTOP)
+            stopped = time.time()
+            keyboard.chord('leftshift', 'pause')
+            keyboard.type(' x')
+            time.sleep(max(0, stopped + 0.4 - time.time()))
+            app.signal(signal.SIGCONT)
+            time.sleep(1)
+            text = app.text()
+            right += text == CONVERTED + ' x'
+            details.append(text)
+            keyboard.chord('leftctrl', 'a')
+            keyboard.chord('backspace')
+        report(f'{name}, stopped for 400 ms: {right} of 5 selections converted, followed by the text', right == 5,
+               repr(details))
+        app.close()
+
+
+def selection_long():
+    latin = 'ghbdtn yfv' * 200
+    for name, app_class in (APPS['editor'], APPS['firefox']):
+        for what, start, hotkey, expected in (
+                # 1900 characters of 2 bytes, and 3800 of 1 byte that become as many bytes again.
+                ('3800 bytes, Shift+Pause', 'ы' * 1900, ('leftshift', 'pause'), 's' * 1900),
+                ('3800 bytes, Alt+Pause', (latin * 2)[:3800], ('leftalt', 'pause'), (latin * 2)[:3800].upper()),
+                ('4500 bytes, Alt+Pause', 'abcdefghi ' * 450, ('leftalt', 'pause'), 'abcdefghi ' * 450)):
+            app = app_class(start)
+            keyboard.chord('leftctrl', 'a')
+            time.sleep(0.3)
+            keyboard.chord(*hotkey)
+            time.sleep(1)
+            text = app.peek()
+            report(f'{name}: {what}', text == expected.rstrip('\n'),
+                   '' if text == expected else f'{len(text or "")} characters, {(text or "")[:20]!r}')
+            app.close()
+
+
+REFUSAL = 'Punto cannot change selected text in this program'
+
+
+def message_shown():
+    """Whether the message appears within a second."""
+    end = time.time() + 1.2
+    while time.time() < end:
+        if find_in_shell(REFUSAL)[0]:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def selection_refused():
+    pointer = Pointer()
+    _, size = find_in_shell('')
+    for name, app_class in (('gnome-terminal', Terminal), ('xterm', Xterm)):
+        app = app_class()
+        # The whole screen, so that the word is in the corner.
+        keyboard.chord(*(('f11',) if app_class is Terminal else ('leftalt', 'enter')))
+        time.sleep(1.5)
+        keyboard.type(WORD)
+        time.sleep(0.3)
+        pointer.click_at(24, 12 if app_class is Terminal else 8, size, 2)
+        time.sleep(0.5)
+        selected = output('timeout', '2', 'wl-paste', '-p', '-n') if shutil.which('wl-paste') else 'unknown'
+        subprocess.run(['shot', f'/tmp/refused-{name}.png'], check=False)
+        keyboard.chord('leftshift', 'pause')
+        keyboard.type('ab')
+        report(f'{name}: the message is shown', message_shown())
+        expect(f'{name}: the layout', layout(), 'punto-us')
+        expect(f'{name}: the text, and typing goes on', app.text(), WORD + 'ab')
+        print(f'NOTE  {name}: selected {selected!r}', flush=True)
+        app.close()
+    app = Writer()
+    keyboard.type(WORD)
+    select_word()
+    keyboard.chord('leftshift', 'pause')
+    report('LibreOffice Writer: the message is shown', message_shown())
+    expect('LibreOffice Writer: the layout', layout(), 'punto-us')
+    expect('LibreOffice Writer: the text', app.text(), WORD)
+    app.close()
+
+
+def selection_click():
+    pointer = Pointer()
+    _, size = find_in_shell('')
+    # A line of the field is about 47 pixels high, a letter 24 wide.
+    app = FirefoxFullscreen(f'{WORD}\\n\\nab')
+    app.value = f'{WORD}\n\nab'
+    unchanged = 0
+    for _ in range(5):
+        pointer.click_at(60, 24, size, 2)
+        time.sleep(0.7)
+        pointer.click_at(300, 118, size)
+        time.sleep(0.7)
+        shift_pause()
+        unchanged += app.peek() == f'{WORD}\n\nab' and layout() == 'punto-us'
+    report(f'Firefox, click elsewhere after a double click: unchanged {unchanged} of 5', unchanged == 5, repr(app.value))
+    pointer.click_at(60, 24, size, 2)
+    time.sleep(0.7)
+    shift_pause()
+    expect('Firefox, double click alone: converted', app.peek(), f'{CONVERTED}\n\nab')
+    app.close()
+
+
+def selection_focus():
+    for name, app_class in (APPS['editor'], ('GTK3 under Wayland', Gtk3Wayland)):
+        app = app_class('ab ' + WORD)
+        keyboard.chord('leftctrl', 'end')
+        select_word()
+        other = Terminal()
+        other.close()
+        time.sleep(0.5)
+        keyboard.chord('end')
+        time.sleep(0.3)
+        shift_pause()
+        expect(f'{name}: selection that ended after another window had the focus', app.peek(), 'ab ' + WORD)
+        expect(f'{name}: layout', layout(), 'punto-us')
+        select_word()
+        shift_pause()
+        expect(f'{name}: selected again', app.peek(), 'ab ' + CONVERTED)
+        app.close()
+    app = Editor('ab ' + WORD)
+    keyboard.chord('leftctrl', 'end')
+    select_word()
+    shift_pause()
+    expect('Selection in a file opened just now, nothing typed', app.text(), 'ab ' + CONVERTED)
+    app.close()
+
+
+def exception():
+    pointer = Pointer()
+    key = ('org.punto.ibus', 'excluded-programs')
+    for expected in (WORD, CONVERTED):
+        app = Editor()
+        pointer.click('Punto')
+        pointer.click('Do not work in Text Editor')
+        keyboard.chord('esc')
+        time.sleep(0.5)
+        print('NOTE  excluded-programs:', output('gsettings', 'get', *key), flush=True)
+        one_word()
+        expect(f'Exception {"on" if expected == WORD else "off"}: the word', app.text(), expected)
+        app.close()
+    subprocess.run(['gsettings', 'reset', *key], check=True)
+
+
+def region():
+    key = ('org.gnome.system.locale', 'region')
+    before = output('gsettings', 'get', *key)
+    subprocess.run(['gsettings', 'set', *key, 'ru_RU.UTF-8'], check=True)
+    app = Editor('')
+    keyboard.type('247')
+    keyboard.chord('comma')
+    keyboard.type('23')
+    keyboard.chord('leftctrl', 'a')
+    time.sleep(0.3)
+    keyboard.chord('leftctrl', 'leftshift', 'pause')
+    time.sleep(0.6)
+    text = app.text()
+    subprocess.run(['gsettings', 'set', *key, before], check=True)
+    report('247,23 with the region ru_RU.UTF-8', text.startswith('Two hundred forty-seven') and ',' not in text, repr(text))
+    app.close()
+
+
 def extension_state():
     found = re.search(r'State: (\w+)', output('gnome-extensions', 'info', EXTENSION))
     return found.group(1) if found else ''
@@ -588,6 +889,17 @@ PARTS = {
     # In the other applications the old layout may apply to the first letters: a known limit.
     **{f'{part}-typing': lambda app=app, required=9 if part == 'editor' else 0: typing(*app, required)
        for part, app in APPS.items() if part != 'writer'},
+    **{f'{part}-selection': lambda app=app: selection(*app) for part, app in {
+        'editor': APPS['editor'], 'firefox': APPS['firefox'], 'gtk3': ('GTK3 under Wayland', Gtk3Wayland),
+        'xwayland': APPS['xwayland']}.items()},
+    'actions': actions,
+    'selection-stopped': selection_stopped,
+    'selection-long': selection_long,
+    'selection-refused': selection_refused,
+    'selection-click': selection_click,
+    'selection-focus': selection_focus,
+    'exception': exception,
+    'region': region,
     'switch': switch_window,
     'password': password,
     'long': long_text,
@@ -607,6 +919,10 @@ def shell_process():
 parts = sys.argv[1:] or [part for part in PARTS if part not in ('first', 'bare')]
 if unknown := set(parts) - PARTS.keys():
     sys.exit(f'unknown part: {", ".join(unknown)}\n{__doc__}')
+subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method',
+                'org.freedesktop.DBus.Properties.Set', 'org.gnome.Shell', 'OverviewActive', '<false>'],
+               check=False, stdout=subprocess.DEVNULL)
+time.sleep(1)
 keyboard = Keyboard()
 started = time.time()
 shell = shell_process()
