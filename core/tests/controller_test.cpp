@@ -165,6 +165,20 @@ void convert_typed_word(Host& host) {
     host.take();
 }
 
+// A host where the selection `ghbdtn` was converted from the US layout; nothing is selected any more.
+void convert_selection(Host& host) {
+    host.report_now(selected("ghbdtn"));
+    host.press_hotkey(Hotkey::ConvertSelection);
+    host.report_now(unselected("text"));
+    host.log.clear();
+}
+
+// The same with its undo waiting for the release of Shift.
+void start_waiting_undo(Host& host) {
+    convert_selection(host);
+    host.press_hotkey(Hotkey::ConvertSelection, {.shift = true});
+}
+
 }  // namespace
 
 TEST_CASE("Last word hotkey converts the typed word") {
@@ -478,4 +492,123 @@ TEST_CASE("Repeats of a held hotkey do nothing") {
     host.expire(Timer::Undo);
     host.expire(Timer::Commit);
     CHECK(host.take().empty());
+}
+
+TEST_CASE("Undo starts after the last modifier is released") {
+    Host host;
+    convert_selection(host);
+    CHECK(host.press_hotkey(Hotkey::ConvertSelection, {.ctrl = true, .shift = true}));
+    CHECK(host.press_hotkey(Hotkey::ConvertSelection, {.ctrl = true, .shift = true}));
+    host.controller.release({.ctrl = true});
+    CHECK(host.timers.empty());
+    host.controller.release({});
+    REQUIRE(host.timers == std::map<Timer, std::chrono::microseconds>{{Timer::Undo, 30ms}});
+    // A release while the timer runs does not restart it.
+    host.timers[Timer::Undo] = 1ms;
+    host.controller.release({});
+    CHECK(host.timers[Timer::Undo] == 1ms);
+    CHECK(host.log.empty());
+    host.expire(Timer::Undo);
+    CHECK(host.take() == Lines{"erase 6", "layout us"});
+    CHECK(host.timers == std::map<Timer, std::chrono::microseconds>{{Timer::Commit, 36ms}});
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"commit ghbdtn"});
+}
+
+TEST_CASE("Undo without modifiers does not wait") {
+    Host host;
+    convert_selection(host);
+    CHECK(host.press_hotkey(Hotkey::ConvertSelection));
+    CHECK(host.take() == Lines{"erase 6", "layout us"});
+    CHECK(host.timers == std::map<Timer, std::chrono::microseconds>{{Timer::Commit, 36ms}});
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"commit ghbdtn"});
+}
+
+TEST_CASE("Other events cancel a waiting undo") {
+    Host host;
+    start_waiting_undo(host);
+    Lines expected;
+    SECTION("key press") {
+        host.press_character("a");
+        expected = {"key a"};
+    }
+    SECTION("another selection hotkey") {
+        host.press_hotkey(Hotkey::InvertCase, {.shift = true});
+    }
+    SECTION("focus loss") {
+        host.controller.focus_out(kField);
+    }
+    SECTION("field reset") {
+        host.controller.reset();
+    }
+    SECTION("settings change") {
+        host.controller.configure({});
+    }
+    host.controller.release({});
+    host.expire(Timer::Undo);
+    host.expire(Timer::Commit);
+    CHECK(host.take() == expected);
+}
+
+TEST_CASE("Last word hotkey cancels a waiting undo") {
+    Host host;
+    start_waiting_undo(host);
+    host.press_hotkey(Hotkey::ConvertWord, {.shift = true});
+    host.controller.release({});
+    host.expire(Timer::Undo);
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"layout us"});
+}
+
+TEST_CASE("Waiting undo of a vanished field is dropped") {
+    Host host;
+    start_waiting_undo(host);
+    host.vanished.insert(kField);
+    host.controller.release({});
+    host.expire(Timer::Undo);
+    host.expire(Timer::Commit);
+    CHECK(host.log.empty());
+}
+
+TEST_CASE("Own commits reported late do not count as foreign") {
+    Host host;
+    SECTION("reported after the key event") {
+        host.echo = Echo::Late;
+        convert_selection(host);
+        host.press_hotkey(Hotkey::ConvertSelection);
+        host.expire(Timer::Commit);
+        CHECK(host.take() == Lines{"erase 6", "layout us", "commit ghbdtn"});
+    }
+    SECTION("never reported") {
+        host.echo = Echo::Never;
+        convert_selection(host);
+        host.press_hotkey(Hotkey::ConvertSelection);
+        host.expire(Timer::Commit);
+        CHECK(host.take() == Lines{"erase 6", "layout us", "commit ghbdtn"});
+    }
+    SECTION("two pieces") {
+        host.echo = Echo::Late;
+        const std::string original(990, 'f');
+        host.report_now(selected(original));
+        host.press_hotkey(Hotkey::ConvertSelection);
+        CHECK(host.take().size() == 3);  // two pieces and the layout
+        host.report_now(unselected("text"));
+        host.press_hotkey(Hotkey::ConvertSelection);
+        host.expire(Timer::Commit);
+        CHECK(host.take() == Lines{"erase 990", "layout us", "commit " + original});
+    }
+}
+
+TEST_CASE("Foreign text is tracked and ends the undo") {
+    Host host;
+    convert_selection(host);
+    host.controller.committed(kField, "gh");
+    host.active_layout = Layout::Us;
+    host.log.clear();
+    host.press_hotkey(Hotkey::ConvertSelection);
+    CHECK(host.take().empty());
+    host.press_hotkey(Hotkey::ConvertWord);
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"erase 2", "layout ru", "commit пр"});
 }
