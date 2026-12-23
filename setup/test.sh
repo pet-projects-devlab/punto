@@ -122,6 +122,10 @@ still() { # folder, its earlier state
     [[ $now == "$2" ]] || problem "changed in $1:"$'\n'"$(diff <(echo "$2") <(echo "$now") | head -n 8)"
 }
 
+stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; } # file, commands
+
+selected_after() { [[ $(im) == /usr/share/applications/org.fcitx.Fcitx5.desktop ]] || problem "after $1: \"$(im)\" is selected"; }
+
 # What the scenarios "is refused" have in common: nothing was installed or written.
 nothing_done() {
     fails
@@ -136,7 +140,7 @@ os_release() { # sed commands: a changed copy of the original file
 
 inside() {
     distro=$1 script=fcitx5-setup-$1.sh failed=0
-    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected
+    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected run_command
     case $distro in
         ubuntu) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Ubuntu 26.04' ;;
         fedora) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool dbus-tools' expected='Fedora' ;;
@@ -175,7 +179,7 @@ inside() {
 
     # sudo that refuses everything stands for a package manager that fails.
     mkdir -p /root/stub /opt/stub
-    printf '#!/bin/sh\nexit 1\n' >/opt/stub/sudo; chmod 755 /opt/stub/sudo
+    stub /opt/stub/sudo 'exit 1'
     echo '[Wayland]
 InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwinrc"
     before=$(state "$home")
@@ -187,6 +191,9 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
 
     # --- the first run
     run; exits 0
+    # The packages are there now: from here on most runs skip the package manager, which takes most of the time.
+    mkdir -p /opt/quick; stub /opt/quick/sudo 'exit 0'
+    local quick=PATH=/opt/quick:/usr/bin:/bin
     check "Script works as a single file"
     cp /tmp/out /tmp/first-run
     for package in $list; do want installed "$package"; done
@@ -210,6 +217,16 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     want grep -qx 'ShowInputMethodInformation=False' "$config/fcitx5/config"
     want grep -qx 'showInputMethodInformationWhenFocusIn=False' "$config/fcitx5/config"
     want_not ls -d "$config/environment.d" "$config/plasma-workspace/env"
+    # A program starts Fcitx5 over D-Bus during the run, and Fcitx5 writes its old profile when it ends.
+    new_home /home/tester/started
+    mkdir -p /opt/started; cp /opt/quick/sudo /opt/started/
+    stub /opt/started/dbus-send 'touch /tmp/fcitx5-runs'
+    stub /opt/started/pgrep 'case "$*" in *fcitx5) test -e /tmp/fcitx5-runs ;; *) exit 1 ;; esac'
+    stub /opt/started/pkill 'rm /tmp/fcitx5-runs; echo old >"$HOME/.config/fcitx5/profile"'
+    run PATH=/opt/started:/usr/bin:/bin; exits 0
+    want_not test -e /tmp/fcitx5-runs
+    want cmp "$home/.config/fcitx5/profile" "$config/fcitx5/profile"
+    home=/home/tester
     check "Settings files are written"
 
     local data=$home/.local/share
@@ -245,10 +262,6 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     run; exits 0
     still "$home" "$first"; is "$(backups)" ''
     check "Second run changes nothing"
-
-    # The packages are there now: from here on most runs skip the package manager, which takes most of the time.
-    mkdir -p /opt/quick; printf '#!/bin/sh\nexit 0\n' >/opt/quick/sudo; chmod 755 /opt/quick/sudo
-    local quick=PATH=/opt/quick:/usr/bin:/bin
 
     # --- a setting that was changed is found and put back, the old file is in the backup
     local change file
@@ -330,14 +343,27 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     new_home /home/tester/broken
     printf '[Wayland]\nInputMethod=/usr/share/applications/org.fcitx.Fcitx5.desktop\n' | put_file "$home/.config/kwinrc"
     as_tester touch "$home/.local"
-    run; fails; is "$(im)" "$std"
+    run; fails; selected_after "an error"
     new_home /home/tester/broken2
     printf '[Wayland]\nInputMethod=/usr/share/applications/plasma-keyboard.desktop\n' | put_file "$home/.config/kwinrc"
     as_tester touch "$home/.local"
-    run; fails; is "$(im)" "$std"
+    run; fails; selected_after "an error, another method selected"
     new_home /home/tester/broken3
-    printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\n' >/opt/stub/dbus-send; chmod 755 /opt/stub/dbus-send
-    run PATH=/opt/stub:/usr/bin:/bin; fails; is "$(im)" "$std"
+    stub /opt/stub/dbus-send 'kill -TERM $PPID; sleep 0.2'
+    run PATH=/opt/stub:/opt/quick:/usr/bin:/bin; fails; selected_after "a signal"
+    # A second signal while Fcitx5 is being selected: it reaches the script and the running command.
+    new_home /home/tester/broken4
+    stub /opt/stub/dbus-send 'kill -INT $PPID
+(sleep 0.5; pkill -TERM -P $PPID kwriteconfig6; kill -TERM $PPID) >/dev/null 2>&1 &'
+    stub /opt/stub/kwriteconfig6 'sleep 1; exec /usr/bin/kwriteconfig6 "$@"'
+    run PATH=/opt/stub:/opt/quick:/usr/bin:/bin; fails; selected_after "a second signal"
+    rm /opt/stub/dbus-send /opt/stub/kwriteconfig6
+    # The reader of the output ends, for example a pager.
+    new_home /home/tester/broken5
+    printf '[Wayland]\nInputMethod=%s\n' "$std" | put_file "$home/.config/kwinrc"
+    run_command=(env -i "HOME=$home" "$quick" LANG=C.UTF-8 bash "/home/tester/$script")
+    (cd / && sudo -u tester "${run_command[@]}" 2>/dev/null </dev/null | sed '/Stopping Fcitx5/q' >/tmp/out) || true
+    selected_after "a closed output"
     check "Interrupted run leaves Fcitx5 selected"
 
     exit "$failed"
