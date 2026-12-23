@@ -343,6 +343,13 @@ void Adapter::send_commits() {
 }
 
 void Adapter::focus_in(Layout engine, const FieldInfo& field) {
+    if (!switching_ && field_ && engine == engine_ && info_.client.empty() && !field.client.empty() &&
+        field.client != kNobody && (info_.context.empty() || info_.context == field.context)) {
+        // IBus tells the first focus of an engine twice, the second time with its ids.
+        info_ = field;
+        queue_.set_way(way());
+        return;
+    }
     // Also where Punto does not work: the controller cares only for the other fields, and the program told may
     // still be the previous one.
     outdated_at_ = host_.now();

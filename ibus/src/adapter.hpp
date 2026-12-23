@@ -16,7 +16,7 @@
 namespace punto::ibus {
 
 // Who got the focus. Both are empty when IBus does not tell: ibus-daemon learns that an engine wants to know
-// them only after its first focus-in.
+// them only after its first focus-in. IBus 1.5.34 then tells the same focus once more, with them.
 struct FieldInfo {
     std::string client;   // e.g. "gnome-shell" for all Wayland applications, "gtk3-im:app" under XWayland
     std::string context;  // object path of the IBus input context
