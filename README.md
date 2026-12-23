@@ -22,7 +22,7 @@ and Wayland, for the Russian and US layouts. Conversion is manual only: Punto ne
 - The tray icon (blue when on, gray when off) turns Punto on and off and opens the settings.
 - Hotkeys and the exception list are set in the Fcitx5 settings: **Input Method → Configure addons → Punto**.
 
-In LibreOffice only plain **Pause** works.
+LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
 
 ## Installation
 
