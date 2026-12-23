@@ -131,6 +131,10 @@ void OutputQueue::commit(const std::string& text) {
     send();
 }
 
+void OutputQueue::key_pressed() {
+    key_pressed_ = true;
+}
+
 bool OutputQueue::hold(const RawKey& key) {
     key_pressed_ = key_pressed_ || !key.released();
     if (entries_.empty()) {
@@ -154,6 +158,7 @@ void OutputQueue::reported(const Report& report) {
     }
     // The context the fields share may repeat the text of the previous one first.
     if (kept_ && !key_pressed_ && report == kept_->expected && sink_.now() - kept_->since <= kKeepTime) {
+        last_output_ = sink_.now();
         sink_.commit(std::exchange(kept_, std::nullopt)->text);
     }
     if (waiting_) {
@@ -181,6 +186,7 @@ void OutputQueue::wait_expired() {
     sink_.stop_wait();
     const auto text = std::move(std::get<Replacement>(entries_.front()).text);
     entries_.pop_front();
+    last_output_ = sink_.now();
     sink_.commit(text);
     send();
 }
@@ -200,10 +206,12 @@ std::optional<std::chrono::steady_clock::time_point> OutputQueue::last_output() 
 
 void OutputQueue::send() {
     while (!entries_.empty() && !waiting_) {
-        if (const auto* replacement = std::get_if<Replacement>(&entries_.front())) {
-            if (paused_) {
-                return;
-            }
+        const auto* replacement = std::get_if<Replacement>(&entries_.front());
+        if (replacement != nullptr && paused_) {
+            return;
+        }
+        last_output_ = sink_.now();
+        if (replacement != nullptr) {
             const auto& [erasing, text] = *replacement;
             switch (way_) {
                 case EraseWay::InCommit:

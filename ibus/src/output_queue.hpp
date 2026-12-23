@@ -75,6 +75,8 @@ public:
     // Sent together with the next text, which waits for `delay` where the field reports no text.
     void erase(std::size_t count, std::chrono::milliseconds delay);
     void commit(const std::string& text);
+    // A key was pressed in the field that is not passed to hold().
+    void key_pressed();
     // To be called for every key event that goes on to the application. True: the key is held back and sent
     // later, the caller consumes it.
     [[nodiscard]] bool hold(const RawKey& key);

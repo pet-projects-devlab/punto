@@ -5,6 +5,7 @@
 #include <punto/controller.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -79,9 +80,34 @@ public:
     std::string decimal_separator() override;
 
 private:
+    [[nodiscard]] bool pressed(const RawKey& key);
+    [[nodiscard]] bool released(const RawKey& key);
+    [[nodiscard]] EraseWay way() const;
+
     Host& host_;
     OutputQueue queue_;
     Controller controller_;
+
+    // The focused field; all Wayland applications share one context, so every focus-in counts as a new one.
+    std::optional<FieldId> field_;
+    std::uint64_t fields_ = 0;
+    FieldInfo info_;
+    Purpose purpose_ = Purpose::Other;
+    bool can_report_ = false;
+    bool reports_text_ = false;  // it reported a text that is not empty
+    std::optional<Report> report_;
+
+    Layout engine_ = Layout::Us;  // of the active engine
+    // The layout of the latest switch the controller asked for. It counts as the active one until the next
+    // typed character, also when nobody carries the switch out: the hotkey pressed again then converts back.
+    std::optional<Layout> requested_;
+
+    std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue
+    bool hotkey_consumed_ = false;  // the release of the hotkey is to be consumed as well
+    std::optional<std::chrono::steady_clock::time_point> backspace_passed_;
+
+    std::string program_;
+    std::string primary_;
 };
 
 }  // namespace punto::ibus
