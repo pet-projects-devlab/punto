@@ -2,12 +2,14 @@
 """Runs in the GNOME session of the machine under test; started by gnome.sh.
 
 gnome-check.py [part...]
-  first      one word in GNOME Text Editor
+  first      one word in GNOME Text Editor, converted and restored
   editor firefox terminal writer xwayland
              10 words, each with one Pause, so the layout changes with each of them; then a word restored by
              a second Pause and two letters right after Pause
   editor-stopped firefox-stopped terminal-stopped
              the 10 words with the application stopped for 150 ms at the moment of Pause
+  held       Enter, Tab, Shift and x pressed while the application is stopped at Pause, with x held down longer than that;
+             in GNOME Text Editor and Firefox
   editor-restore firefox-restore terminal-restore xwayland-restore
              10 words restored, with the layout, by a second Pause
   editor-typing firefox-typing terminal-typing xwayland-typing
@@ -28,9 +30,10 @@ gnome-check.py [part...]
   selection-long
              selections of 3800 and 4500 bytes in GNOME Text Editor and Firefox
   selection-undo
-             1000 characters converted and restored, 5 times and once with the application stopped for 400 ms
+             1000 characters converted and restored, 5 times (20 in Firefox) and once with the application stopped for
+             400 ms
   selection-refused
-             gnome-terminal, xterm and LibreOffice Writer stay unchanged and the message appears; needs xterm
+             Ptyxis, xterm and LibreOffice Writer stay unchanged and the message appears; needs xterm
   selection-click
              5 times a double click on a word in Firefox, a click elsewhere and the hotkey
   selection-focus
@@ -246,12 +249,12 @@ class Editor(App):
 
 
 class Terminal(App):
-    process_name = 'gnome-terminal-server'
+    process_name = '^(/usr/bin/)?ptyxis( |$)'
 
     def start(self, text):
         self.file = pathlib.Path('/tmp/punto-terminal.txt')
         self.file.write_text('')
-        self.run('gnome-terminal', '--', 'sh', '-c', f'cat > {self.file}')
+        self.run('ptyxis', '-s', '--', 'sh', '-c', f'cat > {self.file}')
         time.sleep(3)
 
     def text(self):
@@ -427,6 +430,45 @@ def words(name, app_class, stopped=False):
     report(f'{name}, {"stopped for 150 ms" if stopped else "idle"}: {right} of {WORDS} words', passed,
            '' if passed else repr(received))
     app.close()
+
+
+def held():
+    # What is pressed before the x that stays down, and what it leaves in the field.
+    cases = {'x': ((), '[xч]'), 'Shift+x': (('leftshift',), '[XЧ]'), 'Enter, x': (('enter',), '\n[xч]'),
+             'Tab, x': (('tab',), '\t[xч]')}
+    for name, app_class in (APPS['editor'], APPS['firefox']):
+        app = app_class()
+        for keys, (before, expected) in cases.items():
+            if app_class is Firefox and 'tab' in before:
+                continue  # leaves the field
+            right, details = 0, []
+            for _ in range(3):
+                set_layout('punto-us')
+                keyboard.type(WORD)
+                time.sleep(0.25)
+                app.signal(signal.SIGSTOP)
+                stopped = time.time()
+                keyboard.chord('pause')
+                for key in before:
+                    keyboard.event(key, 1)
+                    if key != 'leftshift':
+                        keyboard.event(key, 0)
+                keyboard.event('x', 1)
+                time.sleep(max(0, stopped + 0.15 - time.time()))
+                app.signal(signal.SIGCONT)
+                time.sleep(0.25)
+                keyboard.event('x', 0)
+                if 'leftshift' in before:
+                    keyboard.event('leftshift', 0)
+                time.sleep(0.8)
+                text = app.text()
+                right += re.fullmatch(CONVERTED + expected, text) is not None
+                details.append(text)
+                keyboard.chord('leftctrl', 'a')
+                keyboard.chord('backspace')
+                time.sleep(0.3)
+            report(f'{name}, stopped for 150 ms, {keys} held: {right} of 3 in order', right == 3, repr(details))
+        app.close()
 
 
 def field(name, app_class):
@@ -698,7 +740,7 @@ def selection_undo():
             time.sleep(0.05)
         return None
 
-    for name, app_class, count in ((*APPS['editor'], 5), (*APPS['firefox'], 5), (*APPS['xwayland'], 1)):
+    for name, app_class, count in ((*APPS['editor'], 5), (*APPS['firefox'], 20), (*APPS['xwayland'], 1)):
         app = app_class(start)
         right, details = 0, []
         for stopped in [0] * count + [0.4]:
@@ -742,7 +784,7 @@ def message_shown():
 def selection_refused():
     pointer = Pointer()
     _, size = find_in_shell('')
-    for name, app_class in (('gnome-terminal', Terminal), ('xterm', Xterm)):
+    for name, app_class in (('Ptyxis', Terminal), ('xterm', Xterm)):
         app = app_class()
         # The whole screen, so that the word is in the corner.
         keyboard.chord(*(('f11',) if app_class is Terminal else ('leftalt', 'enter')))
@@ -905,13 +947,15 @@ class Preferences:
                 root = root and root.get_parent()
             if root is None:
                 return None
+        # A row with a switch has the role and the name of its switch, but no action.
         return next((node for node in self.nodes(root)
-                     if node.get_name() == name and role in (None, node.get_role_name())), None)
+                     if node.get_name() == name and role in (None, node.get_role_name())
+                     and (role != 'switch' or node.get_n_actions() > 0)), None)
 
     def shows(self, text):
         return self.find(text) is not None
 
-    def press(self, name, role='push button', action=None):
+    def press(self, name, role='button', action=None):
         node = wait_for(lambda: self.find(name, role, action))
         if node is None:
             report(f'Settings: {name!r} can be pressed', False)
@@ -941,7 +985,7 @@ class Preferences:
 
     def switched_on(self, name):
         Atspi, _ = accessible('')
-        node = self.find(name, 'check box')
+        node = self.find(name, 'switch')
         return node is not None and node.get_state_set().contains(Atspi.StateType.CHECKED)
 
 
@@ -979,7 +1023,7 @@ def settings_window():
         report('Settings: the window exists', False)
         return
 
-    window.press('Enabled', 'check box')
+    window.press('Enabled', 'switch')
     expect('Settings: switched off in the window', setting('enabled'), 'false')
     setting('enabled', 'true')
     setting('excluded-programs', "['firefox']")
@@ -1156,7 +1200,12 @@ def first():
     time.sleep(0.3)
     keyboard.chord('pause')
     time.sleep(0.6)
-    expect('Word in the first field', app.text(), CONVERTED)
+    # Reading it with text() would press a key, which ends the undo.
+    expect('Word in the first field', app.peek(), CONVERTED)
+    keyboard.chord('pause')
+    time.sleep(0.6)
+    expect('Word in the first field, restored', app.text(), WORD)
+    expect('Word in the first field, layout', layout(), 'punto-us')
     app.close()
     set_layout('punto-us')  # the next session starts with it and needs no key for that
 
@@ -1202,13 +1251,14 @@ def bare():
 APPS = {
     'editor': ('GNOME Text Editor', Editor),
     'firefox': ('Firefox', Firefox),
-    'terminal': ('gnome-terminal', Terminal),
+    'terminal': ('Ptyxis', Terminal),
     'writer': ('LibreOffice Writer', Writer),
     'xwayland': ('GTK3 under XWayland', Gtk3),
 }
 PARTS = {
     'first': first,
     **{part: lambda app=app: field(*app) for part, app in APPS.items()},
+    'held': held,
     **{f'{part}-stopped': lambda app=APPS[part]: words(*app, True) for part in ('editor', 'firefox', 'terminal')},
     **{f'{part}-restore': lambda app=app: restore(*app) for part, app in APPS.items() if part != 'writer'},
     # In the other applications the old layout may apply to the first letters: a known limit.
@@ -1263,7 +1313,8 @@ report('no message about the extension in the log', not errors, '\n'.join(errors
 if preferences_processes:
     errors = output('journalctl', '-q', '-o', 'cat', f'--since=@{int(started)}',
                     *(f'_PID={process}' for process in preferences_processes)).splitlines()
-    # The VM has no graphics card.
-    errors = [line for line in errors if not re.match('libEGL|MESA', line)]
+    # The VM has no graphics card, and libadwaita writes the last one by itself.
+    errors = [line for line in errors
+              if not re.search(r'^(libEGL|MESA)|GITypeInfo of property Adw\.PreferencesWindow::visible-page', line)]
     report('no message of the preferences in the log', not errors, '\n'.join(errors))
 sys.exit(1 if failures else 0)
