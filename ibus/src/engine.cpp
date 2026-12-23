@@ -254,7 +254,7 @@ const char* engine_name(Layout layout) {
     return layout == Layout::Us ? "punto-us" : "punto-ru";
 }
 
-IBusHost::IBusHost(Switcher switcher) : switcher_(std::move(switcher)) {}
+IBusHost::IBusHost(Extension extension) : extension_(std::move(extension)) {}
 
 IBusHost::~IBusHost() {
     g_clear_object(&factory_);

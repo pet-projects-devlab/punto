@@ -2,6 +2,8 @@
 
 #include "engine.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <string_view>
 
 namespace punto::ibus {
@@ -18,10 +20,29 @@ constexpr const char* kDescription = R"(<node>
     <method name="Attach"/>
     <method name="Detach"/>
     <method name="SetProgram"><arg name="program" type="s" direction="in"/></method>
-    <method name="SetPrimarySelection"><arg name="text" type="s" direction="in"/></method>
+    <method name="SetPrimarySelection">
+      <arg name="request" type="u" direction="in"/>
+      <arg name="changed" type="x" direction="in"/>
+      <arg name="too_long" type="b" direction="in"/>
+      <arg name="text" type="s" direction="in"/>
+    </method>
     <signal name="SwitchEngine"><arg name="engine" type="s"/></signal>
+    <signal name="ReadPrimarySelection"><arg name="request" type="u"/></signal>
+    <signal name="Refused"><arg name="reason" type="s"/></signal>
   </interface>
 </node>)";
+
+const char* reason_name(Refusal reason) {
+    switch (reason) {
+        case Refusal::Program:
+            return "program";
+        case Refusal::TooLong:
+            return "too-long";
+        case Refusal::NoAnswer:
+            break;
+    }
+    return "no-answer";
+}
 
 }  // namespace
 
@@ -39,11 +60,24 @@ Link::~Link() {
 }
 
 bool Link::switch_engine(Layout layout) {
+    return emit("SwitchEngine", g_variant_new("(s)", engine_name(layout)));
+}
+
+bool Link::read_primary(std::uint32_t request) {
+    return emit("ReadPrimarySelection", g_variant_new("(u)", request));
+}
+
+void Link::refuse(Refusal reason) {
+    emit("Refused", g_variant_new("(s)", reason_name(reason)));
+}
+
+bool Link::emit(const char* signal, GVariant* arguments) {
     if (caller_.empty()) {
+        g_variant_unref(g_variant_ref_sink(arguments));
         return false;
     }
-    return g_dbus_connection_emit_signal(connection_, caller_.c_str(), kPath, kInterface, "SwitchEngine",
-                                         g_variant_new("(s)", engine_name(layout)), nullptr) != FALSE;
+    return g_dbus_connection_emit_signal(connection_, caller_.c_str(), kPath, kInterface, signal, arguments,
+                                         nullptr) != FALSE;
 }
 
 void Link::on_bus(GDBusConnection* connection, const gchar*, gpointer data) {
@@ -82,12 +116,20 @@ void Link::on_call(GDBusConnection*, const gchar* sender, const gchar*, const gc
             served = false;
         } else if (called == "Detach") {
             self->detach();
+        } else if (called == "SetProgram") {
+            const gchar* program = nullptr;
+            g_variant_get(arguments, "(&s)", &program);
+            self->adapter_.set_program(program);
         } else {
+            guint32 request = 0;
+            gint64 changed = 0;
+            gboolean too_long = FALSE;
             const gchar* text = nullptr;
-            g_variant_get(arguments, "(&s)", &text);
-            if (called == "SetProgram") {
-                self->adapter_.set_program(text);
-            }
+            g_variant_get(arguments, "(uxb&s)", &request, &changed, &too_long, &text);
+            // The clock of GLib is the monotonic one, as steady_clock. A time from the future is none.
+            const std::chrono::microseconds time(std::clamp<gint64>(changed, 0, g_get_monotonic_time()));
+            self->adapter_.primary_read(request, std::chrono::steady_clock::time_point(time), too_long != FALSE,
+                                        text);
         }
     });
     if (served) {

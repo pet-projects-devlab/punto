@@ -92,7 +92,7 @@ TEST_CASE("Selection is asked for over the bus") {
     CHECK(client.commits().empty());
     REQUIRE(extension.reads.size() == 1);
     CHECK(extension.answer(extension.reads[0], "ghbdtn").empty());
-    CHECK(run_until([&] { return !extension.switches.empty(); }));
+    CHECK(run_until([&] { return !extension.switches.empty() && !client.commits().empty(); }));
     CHECK(client.commits() == std::vector<std::string>{"привет"});
     CHECK(extension.switches == std::vector<std::string>{"punto-ru"});
     REQUIRE(activate("punto-ru"));

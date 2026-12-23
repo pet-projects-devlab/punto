@@ -5,6 +5,7 @@
 #include <ibus.h>
 
 #include <chrono>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <string>
@@ -48,10 +49,14 @@ const char* engine_name(Layout layout);
 // sends its output through the engine with the focus.
 class IBusHost final : public Host {
 public:
-    // Asks the Shell extension for another engine; false when none is attached.
-    using Switcher = std::function<bool(Layout)>;
+    // What the Shell extension is asked for; false when none is attached.
+    struct Extension {
+        std::function<bool(Layout)> switch_engine;
+        std::function<bool(std::uint32_t)> read_primary;
+        std::function<void(Refusal)> refuse;
+    };
 
-    explicit IBusHost(Switcher switcher);
+    explicit IBusHost(Extension extension);
     ~IBusHost() override;
     IBusHost(const IBusHost&) = delete;
     IBusHost& operator=(const IBusHost&) = delete;
@@ -77,17 +82,17 @@ public:
     void stop_timer(Timer timer) override { timeout(timer).stop(); }
     void start_switch_limit() override;
     void stop_switch_limit() override { switch_limit_.stop(); }
-    bool switch_engine(Layout layout) override { return switcher_(layout); }
+    bool switch_engine(Layout layout) override { return extension_.switch_engine(layout); }
     std::string decimal_separator() override;
-    bool read_primary(std::uint32_t) override { return false; }
+    bool read_primary(std::uint32_t request) override { return extension_.read_primary(request); }
     void start_answer_limit() override;
     void stop_answer_limit() override { answer_limit_.stop(); }
-    void refuse(Refusal) override {}
+    void refuse(Refusal reason) override { extension_.refuse(reason); }
 
 private:
     Timeout& timeout(Timer timer) { return timer == Timer::Commit ? commit_ : undo_; }
 
-    Switcher switcher_;
+    Extension extension_;
     Adapter adapter_{*this};
     Timeout wait_{[this] { adapter_.wait_expired(); }};
     Timeout commit_{[this] { adapter_.timer_expired(Timer::Commit); }};

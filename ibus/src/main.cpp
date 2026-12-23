@@ -6,6 +6,7 @@
 
 #include <ibus.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <optional>
 #include <string_view>
@@ -33,7 +34,16 @@ int main(int argc, char** argv) {
     g_signal_connect_swapped(bus, "disconnected", G_CALLBACK(g_main_loop_quit), loop);
     {
         std::optional<punto::ibus::Link> link;
-        punto::ibus::IBusHost host([&link](punto::Layout layout) { return link && link->switch_engine(layout); });
+        punto::ibus::IBusHost host({
+            .switch_engine = [&link](punto::Layout layout) { return link && link->switch_engine(layout); },
+            .read_primary = [&link](std::uint32_t request) { return link && link->read_primary(request); },
+            .refuse =
+                [&link](punto::ibus::Refusal reason) {
+                    if (link) {
+                        link->refuse(reason);
+                    }
+                },
+        });
         link.emplace(host.adapter());
         const punto::ibus::SettingsReader settings(host.adapter());
         host.serve(ibus_bus_get_connection(bus));
