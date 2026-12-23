@@ -8,6 +8,8 @@ namespace punto::ibus::test {
 
 namespace {
 
+constexpr const char* kName = "org.punto.IBus";
+
 // Physical keys (evdev codes) the engine distinguishes; any other number will do for letters.
 std::uint32_t code_of(std::uint32_t keyval) {
     switch (keyval) {
@@ -93,6 +95,7 @@ Client::~Client() {
 
 void Client::focus_in(const std::string& field_text) {
     text = field_text;
+    selected_ = 0;
     commits_.clear();
     ibus_input_context_focus_in(context_);
     report();
@@ -104,6 +107,11 @@ void Client::focus_out() {
 
 void Client::purpose(IBusInputPurpose purpose) {
     ibus_input_context_set_content_type(context_, purpose, IBUS_INPUT_HINT_NONE);
+}
+
+void Client::select(std::size_t count) {
+    selected_ = count;
+    report();
 }
 
 bool Client::key(std::uint32_t keyval, std::uint32_t state) {
@@ -133,6 +141,7 @@ bool Client::hotkey() {
 void Client::on_commit(IBusInputContext*, IBusText* text, Client* self) {
     const std::string committed = ibus_text_get_text(text);
     self->commits_.push_back(committed);
+    self->drop_selection();
     for (const char c : committed) {
         if (c == '\x7f') {
             self->backspace();
@@ -175,8 +184,12 @@ void Client::on_delete(IBusInputContext*, gint offset, guint count, Client* self
 
 void Client::handle(std::uint32_t keyval) {
     if (keyval == IBUS_KEY_BackSpace) {
-        backspace();
+        if (selected_ == 0) {
+            backspace();
+        }
+        drop_selection();
     } else if (keyval >= 0x20 && keyval < 0x7F) {
+        drop_selection();
         text += static_cast<char>(keyval);
     }
     report();
@@ -192,13 +205,77 @@ void Client::backspace() {
     }
 }
 
+void Client::drop_selection() {
+    for (; selected_ > 0; --selected_) {
+        backspace();
+    }
+}
+
 void Client::report() {
     if (reports_ == Reports::None) {
         return;
     }
     IBusText* reported = ibus_text_new_from_string(text.c_str());
     const auto end = static_cast<guint32>(g_utf8_strlen(text.c_str(), -1));
-    ibus_input_context_set_surrounding_text(context_, reported, end, end);
+    ibus_input_context_set_surrounding_text(context_, reported, end, end - static_cast<guint32>(selected_));
+}
+
+Caller::Caller()
+    : connection_(g_dbus_connection_new_for_address_sync(
+          g_getenv("DBUS_SESSION_BUS_ADDRESS"),
+          static_cast<GDBusConnectionFlags>(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+                                            G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION),
+          nullptr, nullptr, nullptr)) {
+    REQUIRE(connection_ != nullptr);
+    g_dbus_connection_signal_subscribe(connection_, nullptr, "org.punto.IBus1", "SwitchEngine", "/org/punto/IBus",
+                                       nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_switch, this, nullptr);
+}
+
+void Caller::leave() {
+    if (connection_ != nullptr) {
+        g_dbus_connection_close_sync(connection_, nullptr, nullptr);
+        g_clear_object(&connection_);
+    }
+}
+
+std::string Caller::call(const char* method, const char* argument) {
+    return call(kName, "/org/punto/IBus", "org.punto.IBus1", method,
+                argument != nullptr ? g_variant_new("(s)", argument) : nullptr, nullptr);
+}
+
+GPid Caller::engine_process() {
+    guint32 process = 0;
+    call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+         g_variant_new("(s)", kName), &process);
+    return static_cast<GPid>(process);
+}
+
+void Caller::on_switch(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* arguments,
+                       gpointer data) {
+    const gchar* engine = nullptr;
+    g_variant_get(arguments, "(&s)", &engine);
+    static_cast<Caller*>(data)->switches.emplace_back(engine);
+}
+
+std::string Caller::call(const char* name, const char* path, const char* interface, const char* method,
+                         GVariant* arguments, guint32* result) {
+    GError* error = nullptr;
+    GVariant* reply = g_dbus_connection_call_sync(connection_, name, path, interface, method, arguments, nullptr,
+                                                  G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &error);
+    std::string failure;
+    if (error != nullptr) {
+        gchar* remote = g_dbus_error_get_remote_error(error);
+        failure = remote != nullptr ? remote : error->message;
+        g_free(remote);
+        g_error_free(error);
+    }
+    if (reply != nullptr) {
+        if (result != nullptr) {
+            g_variant_get(reply, "(u)", result);
+        }
+        g_variant_unref(reply);
+    }
+    return failure;
 }
 
 }  // namespace punto::ibus::test

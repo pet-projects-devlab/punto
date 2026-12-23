@@ -6,5 +6,31 @@
       <summary>Punto is on</summary>
       <description>While it is off, every key passes and no hotkey works.</description>
     </key>
+    <key name="convert-word" type="as">
+      <default>['Pause']</default>
+      <summary>Hotkeys that convert the last word</summary>
+      <description>Accelerators such as &lt;Control&gt;&lt;Shift&gt;Pause. An entry that cannot be read, or whose key types a text without Ctrl, Alt or Super, is ignored. A hotkey of several actions belongs to the last word first, then to the first action in the order of these keys.</description>
+    </key>
+    <key name="convert-selection" type="as">
+      <default>['&lt;Shift&gt;Pause']</default>
+      <summary>Hotkeys that convert the selected text</summary>
+    </key>
+    <key name="invert-case" type="as">
+      <default>['&lt;Alt&gt;Pause']</default>
+      <summary>Hotkeys that change the case of the selected text</summary>
+    </key>
+    <key name="transliterate" type="as">
+      <default>['&lt;Control&gt;Pause', '&lt;Control&gt;Break']</default>
+      <summary>Hotkeys that transliterate the selected text</summary>
+    </key>
+    <key name="number-to-words" type="as">
+      <default>['&lt;Control&gt;&lt;Shift&gt;Pause', '&lt;Control&gt;&lt;Shift&gt;Break']</default>
+      <summary>Hotkeys that write the selected number in words</summary>
+    </key>
+    <key name="excluded-programs" type="as">
+      <default>[]</default>
+      <summary>Programs in which Punto does not work</summary>
+      <description>Names such as firefox or org.mozilla.firefox; every key passes there.</description>
+    </key>
   </schema>
 </schemalist>

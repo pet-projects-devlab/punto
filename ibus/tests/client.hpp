@@ -1,5 +1,6 @@
 #pragma once
 
+#include <gio/gio.h>
 #include <ibus.h>
 
 #include <chrono>
@@ -37,6 +38,8 @@ public:
     void focus_in(const std::string& field_text = {});
     void focus_out();
     void purpose(IBusInputPurpose purpose);
+    // Selects the last `count` characters, as Shift and arrows do; the next text replaces them.
+    void select(std::size_t count);
 
     // A press and a release; true when both passed. A passed press is handled at once.
     bool tap(std::uint32_t keyval, std::uint32_t state = 0);
@@ -62,15 +65,42 @@ private:
 
     void handle(std::uint32_t keyval);
     void backspace();
+    void drop_selection();
     void report();
 
     IBusInputContext* context_;
     std::chrono::milliseconds delay_;
     Reports reports_;
+    std::size_t selected_ = 0;
     int deletions_ = 0;
     std::vector<std::string> commits_;
     std::vector<std::uint32_t> delayed_;
     std::vector<guint> sources_;
+};
+
+// A program on the session bus that calls the engine, as the Shell extension does.
+class Caller {
+public:
+    Caller();
+    ~Caller() { leave(); }
+    Caller(const Caller&) = delete;
+    Caller& operator=(const Caller&) = delete;
+
+    void leave();
+    // Name of the error of the call, empty when it succeeded.
+    std::string call(const char* method, const char* argument = nullptr);
+    // Process of the engine program; 0 while it does not have its name.
+    GPid engine_process();
+
+    std::vector<std::string> switches;
+
+private:
+    static void on_switch(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*,
+                          GVariant* arguments, gpointer data);
+    std::string call(const char* name, const char* path, const char* interface, const char* method,
+                     GVariant* arguments, guint32* result);
+
+    GDBusConnection* connection_;
 };
 
 }  // namespace punto::ibus::test

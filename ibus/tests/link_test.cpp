@@ -13,80 +13,8 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr const char* kName = "org.punto.IBus";
 const std::string kShell = "gnome-shell";
 const std::string kNotAttached = "org.punto.IBus1.Error.NotAttached";
-
-// A program on the session bus that calls the engine, as the Shell extension will.
-class Caller {
-public:
-    Caller()
-        : connection_(g_dbus_connection_new_for_address_sync(
-              g_getenv("DBUS_SESSION_BUS_ADDRESS"),
-              static_cast<GDBusConnectionFlags>(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION),
-              nullptr, nullptr, nullptr)) {
-        REQUIRE(connection_ != nullptr);
-        g_dbus_connection_signal_subscribe(connection_, nullptr, "org.punto.IBus1", "SwitchEngine",
-                                           "/org/punto/IBus", nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_switch,
-                                           this, nullptr);
-    }
-    ~Caller() { leave(); }
-    Caller(const Caller&) = delete;
-    Caller& operator=(const Caller&) = delete;
-
-    void leave() {
-        if (connection_ != nullptr) {
-            g_dbus_connection_close_sync(connection_, nullptr, nullptr);
-            g_clear_object(&connection_);
-        }
-    }
-    // Name of the error of the call, empty when it succeeded.
-    std::string call(const char* method, const char* argument = nullptr) {
-        return call(kName, "/org/punto/IBus", "org.punto.IBus1", method, argument, nullptr);
-    }
-    // Process of the engine program; 0 while it does not have its name.
-    GPid engine_process() {
-        guint32 process = 0;
-        call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-             "GetConnectionUnixProcessID", kName, &process);
-        return static_cast<GPid>(process);
-    }
-
-    std::vector<std::string> switches;
-
-private:
-    static void on_switch(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*,
-                          GVariant* arguments, gpointer data) {
-        const gchar* engine = nullptr;
-        g_variant_get(arguments, "(&s)", &engine);
-        static_cast<Caller*>(data)->switches.emplace_back(engine);
-    }
-    std::string call(const char* name, const char* path, const char* interface, const char* method,
-                     const char* argument, guint32* result) {
-        GError* error = nullptr;
-        GVariant* reply = g_dbus_connection_call_sync(
-            connection_, name, path, interface, method,
-            argument != nullptr ? g_variant_new("(s)", argument) : nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE,
-            2000, nullptr, &error);
-        std::string failure;
-        if (error != nullptr) {
-            gchar* remote = g_dbus_error_get_remote_error(error);
-            failure = remote != nullptr ? remote : error->message;
-            g_free(remote);
-            g_error_free(error);
-        }
-        if (reply != nullptr) {
-            if (result != nullptr) {
-                g_variant_get(reply, "(u)", result);
-            }
-            g_variant_unref(reply);
-        }
-        return failure;
-    }
-
-    GDBusConnection* connection_;
-};
 
 // Converts the word `ghbdtn`; true when the text of the field ends with the converted word.
 bool converts(Client& client) {

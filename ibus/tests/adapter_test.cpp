@@ -97,12 +97,14 @@ TEST_CASE("Hotkey converts the typed word") {
 TEST_CASE("Pause with a modifier passes") {
     Fixture f;
     f.focus();
-    const auto state = GENERATE(key_state::kShift, key_state::kControl, key_state::kAlt, key_state::kMod4,
-                                key_state::kSuper);
+    const auto state = GENERATE(key_state::kMod4, key_state::kSuper, key_state::kControl | key_state::kAlt);
     f.type("ghbdtn");
     CHECK(f.tap(kPause, "", state));
     f.turn();
     CHECK(f.finish().empty());
+    // Not the hotkeys with one of these modifiers less.
+    CHECK_FALSE(f.tap(kPause, "", key_state::kControl));
+    CHECK_FALSE(f.tap(kPause, "", key_state::kAlt));
 }
 
 TEST_CASE("Second hotkey during the wait restores the word") {

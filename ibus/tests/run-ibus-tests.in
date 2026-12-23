@@ -16,8 +16,16 @@ export XDG_RUNTIME_DIR="$home/run"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$home/schemas"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 cp "@PROJECT_SOURCE_DIR@/ibus/data/org.punto.ibus.gschema.xml" "$home/schemas/"
+# The only key of this schema the engine reads; the real one may be missing here.
+cat >"$home/schemas/org.gnome.system.locale.gschema.xml" <<END
+<schemalist><schema id="org.gnome.system.locale" path="/system/locale/">
+  <key name="region" type="s"><default>''</default></key>
+</schema></schemalist>
+END
 glib-compile-schemas "$home/schemas" || exit 1
 export GSETTINGS_SCHEMA_DIR="$home/schemas" GSETTINGS_BACKEND=keyfile
+export LOCPATH="@PUNTO_IBUS_TEST_LOCALES@"
+unset LC_ALL LC_NUMERIC
 export IBUS_COMPONENT_PATH="@CMAKE_CURRENT_BINARY_DIR@/component"
 export IBUS_ADDRESS="unix:path=$home/ibus"
 unset DISPLAY WAYLAND_DISPLAY
