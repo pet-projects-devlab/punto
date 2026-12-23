@@ -341,3 +341,160 @@ TEST_CASE("Disabled adapter passes every key") {
     f.hotkey();
     CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
 }
+
+namespace {
+
+// A field with a converted word whose switch to the Russian engine has been requested.
+struct Switched : Fixture {
+    explicit Switched(const std::string& client = kShell) {
+        host.attached = true;
+        focus(client);
+        type("ghbdtn");
+        hotkey();
+        first = finish();
+    }
+    // What the Shell does for a switch: the Russian engine takes over the context.
+    void finish_switch(const std::string& client = kShell) {
+        adapter.reset();
+        adapter.focus_out();
+        focus("fake", "/context/fake");
+        adapter.focus_out();
+        engine = Layout::Ru;
+        focus(client);
+    }
+    Lines first;
+};
+
+}  // namespace
+
+TEST_CASE("Layout switch follows the text") {
+    Switched f;
+    CHECK(f.first == Lines{"backspace 6", "commit привет", "switch ru"});
+    CHECK(f.host.switch_limit);
+    f.finish_switch();
+    CHECK_FALSE(f.host.switch_limit);
+    CHECK(f.host.take().empty());
+
+    SECTION("and the keys held back") {
+        f.type("j");
+        f.hotkey();
+        CHECK(f.host.take() == Lines{"backspace 7"});
+        CHECK(f.adapter.key(f.engine, press('x', "x")));
+        CHECK(f.finish() == Lines{"commit ghbdtnj", "key x", "switch us"});
+    }
+}
+
+TEST_CASE("Word survives the own switch") {
+    const auto client = GENERATE(kShell, kGtk);
+    Switched f(client);
+    f.finish_switch(client);
+    f.hotkey();
+    CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
+}
+
+TEST_CASE("Hotkey during the own switch waits for it") {
+    Switched f;
+    SECTION("once") {
+        f.hotkey();
+        f.expire();
+        CHECK(f.host.take().empty());
+        f.finish_switch();
+        CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
+    }
+    SECTION("twice, so that the active engine is the right one at the end") {
+        f.hotkey();
+        f.hotkey();
+        f.finish_switch();
+        CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "backspace 6", "commit привет"});
+        CHECK_FALSE(f.host.switch_limit);
+    }
+}
+
+TEST_CASE("Way of erasing survives the own switch") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.adapter.purpose(Purpose::Terminal);
+    f.type("ghbdtn");
+    f.hotkey();
+    f.finish();
+    f.hotkey();
+    f.adapter.focus_out();
+    f.engine = Layout::Ru;
+    f.focus();
+    CHECK(f.finish() == Lines{"commit \x7f\x7f\x7f\x7f\x7f\x7fghbdtn", "switch us"});
+}
+
+TEST_CASE("Switch that does not happen releases the events") {
+    Switched f;
+    SECTION("the field lost the focus") {
+        f.adapter.reset();
+        f.adapter.focus_out();
+        SECTION("500 ms pass") { f.adapter.switch_expired(); }
+        SECTION("500 ms pass with a hotkey waiting") {
+            f.hotkey();
+            f.adapter.switch_expired();
+        }
+        SECTION("another field gets the focus") { f.focus(kShell, "/context/2"); }
+        SECTION("the same engine gets the focus again") { f.focus(); }
+        f.host.attached = false;
+        f.hotkey();
+        CHECK(f.finish().empty());
+    }
+    SECTION("the field keeps the focus and the active layout counts again") {
+        f.hotkey();
+        CHECK(f.host.take().empty());
+        f.adapter.switch_expired();
+        CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn"});
+        f.hotkey();
+        CHECK(f.finish() == Lines{"backspace 6", "commit привет", "switch ru"});
+    }
+}
+
+TEST_CASE("Switch not requested yet is dropped at a focus loss") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.type("ab ghbdtn");
+    f.report("ab ghbdtn");
+    f.hotkey();
+    f.adapter.focus_out();
+    f.focus();
+    f.report("ab ");
+    CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
+}
+
+TEST_CASE("Hotkey again restores the word without the extension") {
+    Fixture f;
+    f.focus();
+    f.type("ghbdtn");
+    f.hotkey();
+    CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
+    CHECK_FALSE(f.host.switch_limit);
+    f.hotkey();
+    CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn"});
+    f.type(" ghbdtn");
+    f.hotkey();
+    CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
+}
+
+TEST_CASE("Only the attached caller is served") {
+    Fixture f;
+    f.focus();
+    f.type("a");
+    f.adapter.set_program("firefox");
+    f.adapter.set_program("gedit");
+    CHECK(f.adapter.program("1") == "gedit");
+    CHECK(f.adapter.program("another field").empty());
+}
+
+TEST_CASE("Facts end with the extension") {
+    Fixture f;
+    f.focus();
+    f.adapter.set_program("gedit");
+    f.adapter.set_primary("text");
+    CHECK(f.adapter.primary("1") == "text");
+    f.adapter.extension_gone();
+    CHECK(f.adapter.program("1").empty());
+    CHECK(f.adapter.primary("1").empty());
+}
