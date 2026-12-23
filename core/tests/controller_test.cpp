@@ -59,9 +59,7 @@ public:
         }
     }
     void erase(const FieldId&, std::size_t count) override {
-        if (count > 0) {
-            log.push_back("erase " + std::to_string(count));
-        }
+        log.push_back("erase " + std::to_string(count));
     }
     void tap_control(const FieldId&) override { log.emplace_back("tap control"); }
     void switch_layout(const FieldId&, Layout layout) override {
