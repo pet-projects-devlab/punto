@@ -23,7 +23,8 @@ public:
     std::map<Timer, std::chrono::microseconds> timers;
     bool switch_limit = false;
     bool answer_limit = false;
-    bool attached = false;
+    bool attached = false;      // the extension switches, reads and tells the refusals
+    bool arrive = true;         // forwarded keys do, which needs the extension as well
     std::uint32_t request = 0;  // the latest one for the primary selection
     std::string separator = ".";
     std::vector<std::uint32_t> states;  // of the key events
@@ -48,6 +49,7 @@ public:
         }
         return attached;
     }
+    bool keys_arrive() override { return arrive; }
     std::string decimal_separator() override { return separator; }
     bool read_primary(std::uint32_t number) override {
         if (attached) {

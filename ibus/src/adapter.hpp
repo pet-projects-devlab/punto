@@ -42,6 +42,8 @@ public:
     virtual void stop_switch_limit() = 0;
     // Asks the Shell extension to make the engine of `layout` active; false when none is attached.
     virtual bool switch_engine(Layout layout) = 0;
+    // Whether GNOME Shell delivers forwarded keys: it loses them unless the extension is attached.
+    virtual bool keys_arrive() = 0;
     // The one numbers are read with.
     virtual std::string decimal_separator() = 0;
     // Asks the Shell extension for the primary selection; the answer comes with Adapter::primary_read(). False

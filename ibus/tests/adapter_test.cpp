@@ -591,16 +591,59 @@ TEST_CASE("Switch not requested yet is dropped at a focus loss") {
 
 TEST_CASE("Hotkey again restores the word without the extension") {
     Fixture f;
+    f.host.arrive = false;
     f.focus();
+    f.adapter.purpose(Purpose::Terminal);
     f.type("ghbdtn");
     f.hotkey();
-    CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
+    CHECK(f.finish() == Lines{"commit \x7f\x7f\x7f\x7f\x7f\x7fпривет"});
     CHECK_FALSE(f.host.switch_limit);
     f.hotkey();
-    CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn"});
+    CHECK(f.finish() == Lines{"commit \x7f\x7f\x7f\x7f\x7f\x7fghbdtn"});
     f.type(" ghbdtn");
     f.hotkey();
-    CHECK(f.finish() == Lines{"backspace 6", "commit привет"});
+    CHECK(f.finish() == Lines{"commit \x7f\x7f\x7f\x7f\x7f\x7fпривет"});
+}
+
+TEST_CASE("Word stays unchanged without the extension") {
+    Fixture f;
+    f.host.arrive = false;
+    f.focus(GENERATE(kShell, std::string{}));
+    f.adapter.capabilities(true);
+    f.type("ghbdtn");
+    f.report("ghbdtn");
+    CHECK(f.hotkey());
+    CHECK(f.finish().empty());
+    f.type(" x");
+    f.report("ghbdtn x");
+    f.host.arrive = f.host.attached = true;
+    f.type(" ghbdtn");
+    f.hotkey();
+    CHECK(f.finish() == Lines{"backspace 6", "commit привет", "switch ru"});
+}
+
+TEST_CASE("Other fields work without the extension") {
+    Fixture f;
+    f.host.arrive = false;
+    Lines output;
+    SECTION("terminal") {
+        f.focus(GENERATE(kShell, kGtk));
+        f.adapter.purpose(Purpose::Terminal);
+        output = {"commit \x7f\x7f\x7f\x7f\x7f\x7fпривет"};
+    }
+    SECTION("XWayland field with reports") {
+        f.focus(kGtk);
+        f.adapter.capabilities(true);
+        f.report("a");
+        output = {"delete 6", "commit привет"};
+    }
+    SECTION("XWayland field without reports") {
+        f.focus(kGtk);
+        output = {"backspace 6", "commit привет"};
+    }
+    f.type("ghbdtn");
+    CHECK(f.hotkey());
+    CHECK(f.finish() == output);
 }
 
 TEST_CASE("Only the attached caller is served") {
@@ -821,6 +864,19 @@ TEST_CASE("Same hotkey undoes the action") {
     CHECK(f.host.take() == Lines{"backspace 6"});
     f.report("");
     CHECK(f.host.take() == Lines{"commit ghbdtn", "switch us"});
+}
+
+TEST_CASE("Undo of an action needs the extension") {
+    Fixture f;
+    f.host.arrive = false;
+    f.focus();
+    f.select("ghbdtn");
+    CHECK(f.action());
+    CHECK(f.finish() == Lines{"commit привет"});
+    f.report("привет");
+    CHECK(f.action());
+    f.undo_time();
+    CHECK(f.finish().empty());
 }
 
 TEST_CASE("Selection repeated after its replacement does not count") {

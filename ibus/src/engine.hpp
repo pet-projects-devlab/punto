@@ -54,6 +54,7 @@ public:
         std::function<bool(Layout)> switch_engine;
         std::function<bool(std::uint32_t)> read_primary;
         std::function<void(Refusal)> refuse;
+        std::function<bool()> attached;
     };
 
     explicit IBusHost(Extension extension);
@@ -83,6 +84,7 @@ public:
     void start_switch_limit() override;
     void stop_switch_limit() override { switch_limit_.stop(); }
     bool switch_engine(Layout layout) override { return extension_.switch_engine(layout); }
+    bool keys_arrive() override { return extension_.attached(); }
     std::string decimal_separator() override;
     bool read_primary(std::uint32_t request) override { return extension_.read_primary(request); }
     void start_answer_limit() override;

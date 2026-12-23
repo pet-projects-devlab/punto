@@ -12,7 +12,8 @@ namespace punto::ibus {
 
 // The D-Bus interface `org.punto.IBus1` for the Shell extension: takes the focused program from
 // the caller attached last and asks it for another engine, the primary selection and a message to the user.
-// Without a session bus, the name or an extension the engine works on, but switches nothing.
+// Without a session bus, the name or an extension the engine works on, but switches nothing and replaces nothing
+// that needs BackSpaces in GNOME Shell.
 class Link {
 public:
     explicit Link(Adapter& adapter);
@@ -20,6 +21,7 @@ public:
     Link(const Link&) = delete;
     Link& operator=(const Link&) = delete;
 
+    [[nodiscard]] bool attached() const { return !caller_.empty(); }
     // Asks the attached caller to activate the engine of `layout`; false when none is attached.
     bool switch_engine(Layout layout);
     // Asks it for the primary selection, which goes to the adapter; false when none is attached.

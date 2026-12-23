@@ -43,6 +43,7 @@ int main(int argc, char** argv) {
                         link->refuse(reason);
                     }
                 },
+            .attached = [&link] { return link && link->attached(); },
         });
         link.emplace(host.adapter());
         const punto::ibus::SettingsReader settings(host.adapter());
