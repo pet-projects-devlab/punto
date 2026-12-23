@@ -27,7 +27,8 @@ Punto never guesses or switches on its own.
 Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
 
 Limits on GNOME: the selection hotkeys are refused with a message in terminals, LibreOffice, xterm and other fields that
-do not report their text; **Pause** works there. Undoing a long selection in Firefox takes about 250 ms per 50 characters.
+do not report their text; **Pause** works there. They are also refused for more than 3900 bytes of text (about 1900 Russian
+letters). Undoing a long selection in Firefox takes about 250 ms per 50 characters.
 
 ## Installation
 

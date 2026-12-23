@@ -4,4 +4,5 @@
 	dh $@ --buildsystem=cmake
 
 override_dh_auto_configure:
-	dh_auto_configure -- -DPUNTO_FCITX5=OFF -DPUNTO_IBUS=ON -DPUNTO_GNOME=ON
+	dh_auto_configure -- -DPUNTO_FCITX5=OFF -DPUNTO_IBUS=ON -DPUNTO_GNOME=ON \
+		$(if $(filter nocheck,$(DEB_BUILD_OPTIONS) $(DEB_BUILD_PROFILES)),-DBUILD_TESTING=OFF)

@@ -10,7 +10,8 @@
 #   tools/live/gnome.sh install           build HEAD there, install it to /usr, set both sources, restart the session,
 #                                         enable the extension
 #   tools/live/gnome.sh package FILE.deb  install or update the package punto-gnome as a user does it, with punto-gnome-setup only
-#                                         on the first install, restart the session, check the extension and the versions
+#                                         on the first install (so start again from a clean machine when that one failed),
+#                                         restart the session, check the extension and the versions
 #   tools/live/gnome.sh remove            undo the setup, remove the package, restart the session, check both layouts
 #   tools/live/gnome.sh check [part...]   run checks (default: all); the parts are listed in gnome-check.py
 #   tools/live/gnome.sh bare              a session with the extension, but without the engine and its settings
@@ -53,13 +54,12 @@ gnome-extensions enable punto@devlab.by; sleep 2
 gnome-extensions info punto@devlab.by | tee /dev/stderr | grep -q 'State: ACTIVE'"
         ;;
     package)
-        # Not "a package was removed", which dpkg-query can still know.
-        is_installed='dpkg-query -W -f="\${Status}" punto-gnome 2>/dev/null | grep -q "install ok installed"'
-        first_install=yes
-        if on_vm "$is_installed"; then first_install=no; fi
+        # Not "a package was removed", which dpkg-query can still know. An answer in words, so that a failed ssh is an error.
+        first_install=$(on_vm 'dpkg-query -W -f="\${Status}" punto-gnome 2>/dev/null | grep -q "install ok installed" \
+&& echo no || echo yes')
         on_vm 'cat >/tmp/punto-gnome.deb' <"${2:?the package file}"
         on_vm 'sudo apt-get install -y /tmp/punto-gnome.deb'
-        if [ $first_install = yes ]; then
+        if [ "$first_install" = yes ]; then
             on_vm "$in_session
 punto-gnome-setup"
         fi

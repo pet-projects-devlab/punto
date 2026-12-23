@@ -304,7 +304,7 @@ check_version() {
     fi
 }
 
-# check_removal <package> <scenario> [<package that must stay installed>]
+# check_removal <package> <scenario> [<package that must stay installed>] [<command that must succeed afterwards>]
 check_removal() {
     local count left
     installed_files "$1" > /tmp/owned.txt
@@ -321,6 +321,8 @@ check_removal() {
         fail "$2 ($1 is still installed)"
     elif [[ -n ${3:-} ]] && ! is_installed "$3"; then
         fail "$2 ($3 is gone too)"
+    elif [[ -n ${4:-} ]] && ! "$4"; then
+        fail "$2 ($4 failed)"
     else
         pass "$2 ($count files removed)"
     fi
@@ -702,12 +704,9 @@ gnome_checks() {
     eval "$INSTALL_REQUIRED" > /tmp/again.log 2>&1 || problem+=" [installing it again failed]"
     expect_hint /tmp/again.log "$update_hint"
 
-    check_removal "$GNOME_PKGNAME" "Removal leaves no files and no schema"
+    schema_is_gone() { [[ $(GSETTINGS_BACKEND=memory gsettings get org.punto.ibus enabled 2>&1) == *"No such schema"* ]]; }
+    check_removal "$GNOME_PKGNAME" "Removal leaves no files and no schema" "" schema_is_gone
     expect_hint /tmp/remove.log "$removal_hint"
-    got=$(GSETTINGS_BACKEND=memory gsettings get org.punto.ibus enabled 2>&1)
-    if [[ $got != *"No such schema"* ]]; then
-        fail "Removal leaves no files and no schema (gsettings: $got)"
-    fi
 
     set -- "$file"
     eval "$INSTALL_REQUIRED" > /tmp/new.log 2>&1 || problem+=" [installing it after the removal failed]"
