@@ -128,6 +128,9 @@ test('Excluded programs are shown by application', () => {
     const one = excludedRows(both, [FIREFOX]);
     equal(one.length, 1, 'rows of one application');
     equal(withoutRow(both, one[0]), [], 'without the application');
+    // An application with this very name comes before one with a similar name.
+    const flatpak = {...FIREFOX, id: 'org.mozilla.firefox.desktop', snapInstance: null};
+    equal(excludedRows(['org.mozilla.firefox'], [FIREFOX, flatpak])[0].application.id, flatpak.id, 'exact name');
 });
 
 test('Applications that can be chosen', () => {
@@ -151,6 +154,8 @@ test('Texts of the window in both languages', () => {
             equal(typeof all[key], 'string', `${language} ${key}`);
         equal([typeof all.keyRefusals.key, typeof all.keyRefusals.modifier], ['string', 'string'], `${language} refusals`);
     }
+    for (const key of Object.keys(english).filter(each => typeof english[each] === 'string'))
+        equal(russian[key] !== english[key], true, `${key} is translated`);
     equal([russian.remove('F9'), english.remove('F9')], ['Удалить F9', 'Remove F9'], 'remove');
     equal([russian.keyRefusals.used('X'), english.keyRefusals.used('X')], ['Уже используется: X', 'Already used: X'], 'used');
 });

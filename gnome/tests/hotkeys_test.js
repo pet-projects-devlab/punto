@@ -22,6 +22,7 @@ test('Entries are shown as hotkeys', () => {
         ['Ctrl+Pause', 'Super+K', 'Ctrl+Shift+F9', '<Foo>x'], 'hotkeys');
     equal(shown(['<Primary><ALT>K', '<ctrl><alt>Cyrillic_EL', '<Super', '<Super>', 'Scroll_Lock']),
         ['Ctrl+Alt+K', '<Super', '<Super>', 'Scroll Lock'], 'other spellings');
+    equal(shown(['<Control>No_Key', '<Control>F9'], name => name !== 'No_Key'), ['<Control>No_Key', 'Ctrl+F9'], 'unknown key');
 });
 
 test('Deleted hotkey takes all its entries', () => {
@@ -30,6 +31,7 @@ test('Deleted hotkey takes all its entries', () => {
     equal(rest, ['F9'], 'without Super+K');
     equal(without(rest, 'F9'), [], 'without F9');
     equal(list.length, 4, 'the list itself');
+    equal(without(['<Control>No_Key', 'F9'], '<Control>No_Key', name => name !== 'No_Key'), ['F9'], 'unknown key');
 });
 
 test('Keys that are accepted and refused', () => {
