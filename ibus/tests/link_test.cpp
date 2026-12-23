@@ -191,3 +191,24 @@ TEST_CASE("Missing schema means enabled") {
     kill(started, SIGTERM);
     CHECK(run_until([&] { return caller.engine_process() == 0; }));
 }
+
+TEST_CASE("Detached caller is not served") {
+    Client client(kShell);
+    client.focus_in();
+    REQUIRE(activate("punto-us"));
+    Caller extension;
+    Caller other;
+    CHECK(other.call("Detach") == kNotAttached);
+    CHECK(extension.call("Attach").empty());
+    CHECK(other.call("Detach") == kNotAttached);
+    CHECK(extension.call("SetProgram", "gedit").empty());
+    CHECK(extension.call("Detach").empty());
+    CHECK(extension.call("SetProgram", "gedit") == kNotAttached);
+    CHECK(extension.call("Detach") == kNotAttached);
+
+    CHECK(converts(client));
+    // No switch is waited for: the next conversion starts at once.
+    CHECK(client.hotkey());
+    CHECK(run_until([&] { return client.text == "ghbdtn"; }, 300ms));
+    CHECK(extension.switches.empty());
+}
