@@ -1,0 +1,93 @@
+#pragma once
+
+#include <punto/controller.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace punto::ibus {
+
+// How the characters left of the cursor are erased.
+enum class EraseWay {
+    InCommit,    // DEL characters in front of the text, in the same commit (terminals)
+    Direct,      // the application is asked to delete them; never for the client gnome-shell
+    BackSpaces,  // forwarded keys; the text then waits until the application has handled them
+};
+
+// Bits of the IBus key state.
+namespace key_state {
+inline constexpr std::uint32_t kShift = 1U << 0;
+inline constexpr std::uint32_t kControl = 1U << 2;
+inline constexpr std::uint32_t kAlt = 1U << 3;  // Mod1
+inline constexpr std::uint32_t kMod4 = 1U << 6;
+inline constexpr std::uint32_t kSuper = 1U << 26;
+inline constexpr std::uint32_t kHyper = 1U << 27;
+inline constexpr std::uint32_t kMeta = 1U << 28;
+inline constexpr std::uint32_t kRelease = 1U << 30;
+}  // namespace key_state
+
+// A key event as IBus tells it.
+struct RawKey {
+    std::uint32_t keyval = 0;
+    std::uint32_t keycode = 0;  // evdev code
+    std::uint32_t state = 0;    // with the release bit
+    std::string text;           // UTF-8 text of the key; empty for keys without text
+
+    [[nodiscard]] bool released() const { return (state & key_state::kRelease) != 0; }
+};
+
+// Carries out the output at once.
+class OutputSink {
+public:
+    virtual ~OutputSink() = default;
+    virtual void commit(const std::string& text) = 0;
+    // Presses and releases BackSpace `count` times.
+    virtual void backspaces(std::size_t count) = 0;
+    // Asks the application to delete the characters. Never called for the client gnome-shell: more characters
+    // than its copy of the text holds abort GNOME Shell and end the session.
+    virtual void delete_before(std::size_t count) = 0;
+    virtual void send_key(const RawKey& key) = 0;
+    // One-shot, restarts; its end is told by OutputQueue::wait_expired().
+    virtual void start_wait(std::chrono::milliseconds delay) = 0;
+    virtual void stop_wait() = 0;
+    virtual std::chrono::steady_clock::time_point now() = 0;
+};
+
+// Sends erasing, text and following keys to the focused field strictly in order. Forwarded keys and committed
+// text reach a Wayland application by two channels and overtake each other, so what follows BackSpaces waits
+// until the field reports the erased text, or for a limited time. Pure logic, not thread-safe.
+class OutputQueue {
+public:
+    explicit OutputQueue(OutputSink& sink);
+
+    void focus_in(EraseWay way);
+    // The way of the replacements not started yet.
+    void set_way(EraseWay way);
+    // To be called before the controller hears of the focus loss: a text it then still commits is dropped,
+    // because its erasing never started. The text of a started replacement is kept for the return of the field.
+    void focus_out();
+    // Sent together with the next text, which waits for `delay` where the field reports no text.
+    void erase(std::size_t count, std::chrono::milliseconds delay);
+    void commit(const std::string& text);
+    // To be called for every key event that goes on to the application. True: the key is held back and sent
+    // later, the caller consumes it.
+    [[nodiscard]] bool hold(const RawKey& key);
+    void reported(const Report& report);
+    void wait_expired();
+    // While on, no replacement starts.
+    void pause(bool on);
+    // Nothing waits.
+    [[nodiscard]] bool idle() const;
+    // Time of the latest output, if any.
+    [[nodiscard]] std::optional<std::chrono::steady_clock::time_point> last_output() const;
+
+private:
+    OutputSink& sink_;
+};
+
+}  // namespace punto::ibus

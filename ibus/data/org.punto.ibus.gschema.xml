@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.punto.ibus" path="/org/punto/ibus/">
+    <key name="enabled" type="b">
+      <default>true</default>
+      <summary>Punto is on</summary>
+      <description>While it is off, every key passes and no hotkey works.</description>
+    </key>
+  </schema>
+</schemalist>

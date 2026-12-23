@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+    <name>org.freedesktop.IBus.Punto</name>
+    <description>Converts the last word typed in the wrong keyboard layout</description>
+    <exec>@PUNTO_IBUS_PROGRAM@ --ibus</exec>
+    <version>@PROJECT_VERSION@</version>
+    <author>Pet Projects</author>
+    <license>MIT</license>
+    <homepage>https://devlab.by/punto</homepage>
+    <textdomain>punto</textdomain>
+    <engines>
+        <engine>
+            <name>punto-us</name>
+            <longname>Punto English</longname>
+            <description>US keyboard layout with Punto</description>
+            <language>en</language>
+            <license>MIT</license>
+            <author>Pet Projects</author>
+            <icon>ibus-keyboard</icon>
+            <layout>us</layout>
+            <symbol>en</symbol>
+            <rank>0</rank>
+        </engine>
+        <engine>
+            <name>punto-ru</name>
+            <longname>Punto Russian</longname>
+            <description>Russian keyboard layout with Punto</description>
+            <language>ru</language>
+            <license>MIT</license>
+            <author>Pet Projects</author>
+            <icon>ibus-keyboard</icon>
+            <layout>ru</layout>
+            <symbol>ru</symbol>
+            <rank>0</rank>
+        </engine>
+    </engines>
+</component>

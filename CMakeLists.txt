@@ -29,3 +29,8 @@ option(PUNTO_TRAY "Build the Qt6 tray program" OFF)
 if(PUNTO_TRAY)
     add_subdirectory(tray)
 endif()
+
+option(PUNTO_IBUS "Build the IBus engine program" OFF)
+if(PUNTO_IBUS)
+    add_subdirectory(ibus)
+endif()

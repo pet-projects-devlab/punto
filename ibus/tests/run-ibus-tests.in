@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs the daemon tests with the given Catch2 arguments: a private session bus, ibus-daemon and home folder.
+if [ "$PUNTO_IBUS_TEST_HOME" = "" ]; then
+    PUNTO_IBUS_TEST_HOME=$(mktemp -d) || exit 1
+    export PUNTO_IBUS_TEST_HOME
+    dbus-run-session -- "$0" "$@"
+    result=$?
+    rm -rf "$PUNTO_IBUS_TEST_HOME"
+    exit $result
+fi
+
+home=$PUNTO_IBUS_TEST_HOME
+export HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" XDG_DATA_HOME="$home/data"
+export XDG_RUNTIME_DIR="$home/run"
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$home/schemas"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+cp "@PROJECT_SOURCE_DIR@/ibus/data/org.punto.ibus.gschema.xml" "$home/schemas/"
+glib-compile-schemas "$home/schemas" || exit 1
+export GSETTINGS_SCHEMA_DIR="$home/schemas" GSETTINGS_BACKEND=keyfile
+export IBUS_COMPONENT_PATH="@CMAKE_CURRENT_BINARY_DIR@/component"
+export IBUS_ADDRESS="unix:path=$home/ibus"
+unset DISPLAY WAYLAND_DISPLAY
+
+ibus-daemon --panel=disable --emoji-extension=disable --config=disable --cache=none \
+    --address="$IBUS_ADDRESS" >"$home/daemon.log" 2>&1 &
+daemon=$!
+waited=0
+while [ ! -S "$home/ibus" ] && [ $waited -lt 100 ]; do
+    sleep 0.05
+    waited=$((waited + 1))
+done
+"@PUNTO_IBUS_TESTS@" "$@"
+result=$?
+[ $result -eq 0 ] || cat "$home/daemon.log" >&2
+kill $daemon
+wait $daemon
+exit $result
