@@ -200,3 +200,116 @@ TEST_CASE("XWayland field is erased directly") {
     CHECK(f.host.take() == Lines{"delete 6", "commit привет"});
     CHECK(f.queue.idle());
 }
+
+TEST_CASE("Focus lost before the erasing changes nothing") {
+    Fixture f;
+    f.report("ab ghbdtn");
+    SECTION("before the text is known") {
+        f.queue.erase(6, 30ms);
+        CHECK(f.host.take().empty());
+        f.queue.focus_out();
+        f.queue.commit("привет");  // the controller hears of the focus loss later
+    }
+    SECTION("while no replacement may start") {
+        f.queue.pause(true);
+        f.replace(6, "привет");
+        f.queue.focus_out();
+        f.queue.pause(false);
+    }
+    f.queue.wait_expired();
+    f.queue.focus_in(EraseWay::BackSpaces);
+    f.report("ab ");
+    CHECK(f.host.take().empty());
+    CHECK(f.queue.idle());
+}
+
+TEST_CASE("Kept text does not reach another field") {
+    Fixture f;
+    f.report("ab ghbdtn");
+    f.replace(6, "привет");
+    f.host.take();
+    f.queue.focus_out();
+    CHECK_FALSE(f.host.wait);
+    f.queue.wait_expired();
+    for (const std::string text : {"xyz", ""}) {
+        f.queue.focus_in(EraseWay::BackSpaces);
+        f.report(text);
+        f.queue.focus_out();
+    }
+    CHECK(f.host.take().empty());
+
+    SECTION("nor its own one after a key press") {
+        f.queue.focus_in(EraseWay::BackSpaces);
+        CHECK_FALSE(f.queue.hold(press('q', "q")));
+        f.report("ab ");
+        CHECK(f.host.take().empty());
+    }
+    SECTION("nor one with the cursor elsewhere") {
+        f.queue.focus_in(EraseWay::BackSpaces);
+        f.queue.reported({"ab ", 1, 1});
+        CHECK(f.host.take().empty());
+    }
+}
+
+TEST_CASE("Empty expected text is never matched") {
+    Fixture f;
+    f.report("ghbdtn");
+    f.replace(6, "привет");
+    f.host.take();
+    f.leave_and_return(1s, "");
+    CHECK(f.host.take().empty());
+}
+
+TEST_CASE("Kept text is inserted when the field comes back") {
+    Fixture f;
+    f.report("ab ghbdtn");
+    f.replace(6, "привет");
+    f.report("ab ghbd");
+    CHECK(f.queue.hold(press('x', "x")));
+    CHECK(f.queue.hold(release('x', "x")));
+    CHECK(f.queue.hold(press(0xFF08)));  // BackSpace
+    f.host.take();
+    f.queue.focus_out();
+
+    SECTION("after the text left from another field") {
+        f.host.time += 60s;
+        f.queue.focus_in(EraseWay::BackSpaces);
+        f.report("xyz");
+        CHECK(f.host.take().empty());
+        f.report("ab ");
+        CHECK(f.host.take() == Lines{"commit приветx"});
+        f.report("ab ");
+        f.leave_and_return(1s, "ab ");
+        CHECK(f.host.take().empty());
+    }
+    SECTION("the newer text replaces the older one") {
+        f.queue.focus_in(EraseWay::BackSpaces);
+        f.report("cd ghb");
+        f.replace(3, "при");
+        f.host.take();
+        f.leave_and_return(1s, "ab ");
+        CHECK(f.host.take().empty());
+        f.leave_and_return(1s, "cd ");
+        CHECK(f.host.take() == Lines{"commit при"});
+    }
+}
+
+TEST_CASE("Only the started replacement is kept") {
+    Fixture f;
+    f.report("ab ghbdtn");
+    f.replace(6, "привет");
+    f.queue.commit(" long");  // the rest of a text committed in pieces
+    f.replace(11, "ghbdtn");
+    f.host.take();
+    f.leave_and_return(1s, "ab ");
+    CHECK(f.host.take() == Lines{"commit привет long"});
+}
+
+TEST_CASE("Kept text expires") {
+    Fixture f;
+    f.report("ab ghbdtn");
+    f.replace(6, "привет");
+    f.host.take();
+    f.leave_and_return(61s, "ab ");
+    CHECK(f.host.take().empty());
+}
