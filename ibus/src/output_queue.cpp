@@ -29,6 +29,16 @@ std::size_t offset(const std::string& text, std::size_t position) {
     return at;
 }
 
+// Whether the key types a character.
+bool is_printable(const RawKey& key) {
+    return !key.text.empty() && static_cast<unsigned char>(key.text[0]) >= 0x20 && key.text[0] != 0x7F;
+}
+
+// Shift and Caps Lock: the other keys carry their state.
+bool is_shift(const RawKey& key) {
+    return key.keyval == 0xFFE1 || key.keyval == 0xFFE2 || key.keyval == 0xFFE5 || key.keyval == 0xFFE6;
+}
+
 // `report` without the `count` characters left of the cursor; nothing when it cannot be the text from before
 // the erasing.
 std::optional<Report> without_erased(const Report& report, std::size_t count) {
@@ -64,6 +74,7 @@ void OutputQueue::focus_in(EraseWay way) {
     reports_text_ = false;
     reports_.clear();
     key_pressed_ = false;
+    swallowed_.clear();
     if (kept_ && sink_.now() - kept_->since > kKeepTime) {
         kept_.reset();
     }
@@ -81,6 +92,8 @@ void OutputQueue::focus_out() {
         keep_text();
     }
     entries_.clear();
+    collected_.clear();
+    sends_keys_ = false;
 }
 
 void OutputQueue::keep_text() {
@@ -107,9 +120,7 @@ void OutputQueue::keep_text() {
     bool other_replacement = false;
     for (auto entry = entries_.begin() + 1; entry != entries_.end(); ++entry) {
         if (const auto* key = std::get_if<RawKey>(&*entry)) {
-            const bool printable = !key->text.empty() && static_cast<unsigned char>(key->text[0]) >= 0x20 &&
-                                   key->text[0] != 0x7F;
-            if (!key->released() && printable) {
+            if (!key->released() && is_printable(*key)) {
                 kept.text += key->text;
             }
         } else if (std::holds_alternative<Replacement>(*entry)) {
@@ -148,8 +159,8 @@ void OutputQueue::key_pressed() {
 
 bool OutputQueue::hold(const RawKey& key) {
     key_pressed_ = key_pressed_ || !key.released();
-    if (entries_.empty()) {
-        return false;
+    if (!key.released()) {
+        std::erase(swallowed_, key.keycode);
     }
     // A release goes the way of its press: overtaking a held one, or lost with the queue after a press that
     // passed, it would leave the key pressed for the application.
@@ -157,7 +168,10 @@ bool OutputQueue::hold(const RawKey& key) {
         const auto* held = std::get_if<RawKey>(&entry);
         return held != nullptr && held->keycode == key.keycode && !held->released();
     });
-    if (key.released() ? !press_held : is_shortcut(key)) {
+    if (key.released() && !press_held) {
+        return std::erase(swallowed_, key.keycode) > 0;
+    }
+    if (entries_.empty() || (!key.released() && is_shortcut(key))) {
         return false;
     }
     entries_.emplace_back(key);
@@ -170,8 +184,7 @@ void OutputQueue::reported(const Report& report) {
     }
     // The context the fields share may repeat the text of the previous one first.
     if (kept_ && !key_pressed_ && report == kept_->expected && sink_.now() - kept_->since <= kKeepTime) {
-        last_output_ = sink_.now();
-        sink_.commit(std::exchange(kept_, std::nullopt)->text);
+        collect(std::exchange(kept_, std::nullopt)->text);
     }
     if (waiting_) {
         if (std::ranges::any_of(reports_, [&](const Report& earlier) {
@@ -202,9 +215,49 @@ void OutputQueue::wait_expired() {
     sink_.stop_wait();
     const auto text = std::move(std::get<Replacement>(entries_.front()).text);
     entries_.pop_front();
-    last_output_ = sink_.now();
-    sink_.commit(text);
+    collect(text);
     send();
+}
+
+void OutputQueue::collect(const std::string& text) {
+    if (collected_.size() + text.size() > kMaxBytes) {
+        send_collected();
+    }
+    collected_ += text;
+}
+
+void OutputQueue::send_collected() {
+    if (!collected_.empty()) {
+        last_output_ = sink_.now();
+        sink_.commit(std::exchange(collected_, {}));
+    }
+}
+
+void OutputQueue::send_held(const RawKey& key) {
+    if (key.released() && std::erase(swallowed_, key.keycode) > 0) {
+        return;
+    }
+    const bool joins = !key.released() && is_printable(key) && !sends_keys_ &&
+                       collected_.size() + key.text.size() <= kMaxBytes;
+    if (joins) {
+        collected_ += key.text;
+    }
+    if (joins || is_shift(key)) {
+        if (!key.released()) {
+            swallowed_.push_back(key.keycode);
+        }
+        return;
+    }
+    send_collected();
+    std::erase(swallowed_, key.keycode);
+    sends_keys_ = true;
+    last_output_ = sink_.now();
+    sink_.send_key(key);
+}
+
+void OutputQueue::flush(bool more_held) {
+    send_collected();
+    sends_keys_ = sends_keys_ && (more_held || !entries_.empty());
 }
 
 void OutputQueue::pause(bool on) {
@@ -216,6 +269,7 @@ void OutputQueue::send_portion() {
     const auto& erasing = std::get<Replacement>(entries_.front()).erasing;
     const auto count = std::min(erasing.count - erased_, kPortion);
     erased_ += count;
+    send_collected();
     last_output_ = erased_at_ = sink_.now();
     sink_.start_wait(reports_text_ ? kConfirmLimit : erasing.delay);
     sink_.backspaces(count);
@@ -235,16 +289,17 @@ void OutputQueue::send() {
         if (replacement != nullptr && paused_) {
             return;
         }
-        last_output_ = sink_.now();
         if (replacement != nullptr) {
             const auto& [erasing, text] = *replacement;
             switch (way_) {
                 case EraseWay::InCommit:
-                    sink_.commit(std::string(erasing.count, '\x7f') + text);
+                    collect(std::string(erasing.count, '\x7f') + text);
                     break;
                 case EraseWay::Direct:
+                    send_collected();
+                    last_output_ = sink_.now();
                     sink_.delete_before(erasing.count);
-                    sink_.commit(text);
+                    collect(text);
                     break;
                 case EraseWay::BackSpaces:
                     waiting_ = true;
@@ -253,9 +308,9 @@ void OutputQueue::send() {
                     return;
             }
         } else if (const auto* key = std::get_if<RawKey>(&entries_.front())) {
-            sink_.send_key(*key);
+            send_held(*key);
         } else {
-            sink_.commit(std::get<std::string>(entries_.front()));
+            collect(std::get<std::string>(entries_.front()));
         }
         entries_.pop_front();
     }

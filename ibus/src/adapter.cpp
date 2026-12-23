@@ -24,9 +24,6 @@ constexpr std::chrono::milliseconds kOwnResetTime = 50ms;
 constexpr std::chrono::milliseconds kResetTime = 50ms;
 // A held key repeats its press more often than this.
 constexpr std::chrono::milliseconds kRepeatTime = 1s;
-// The longest text replaced: a message of Wayland holds 4096 bytes, and one commit has to do. Applications cut
-// the text they report at about the same length.
-constexpr std::size_t kMaxBytes = 3900;
 
 Modifiers modifiers(std::uint32_t state) {
     using namespace key_state;
@@ -149,11 +146,12 @@ bool Adapter::pressed(const RawKey& key) {
         queue_.key_pressed();
         if (held.alt && !held.ctrl) {
             // An application would open its menu for the lone Alt.
+            flush();
             host_.send_key(RawKey{kControlL, kControlLCode, 0, {}});
             host_.send_key(RawKey{kControlL, kControlLCode, key_state::kControl | key_state::kRelease, {}});
         }
         if (unsafe()) {
-            host_.refuse(Refusal::Program);
+            refuse(Refusal::Program);
         } else {
             action_ = Action{press};
         }
@@ -215,6 +213,20 @@ bool Adapter::hold(const RawKey& key) {
 }
 
 void Adapter::proceed() {
+    go_on();
+    flush();
+}
+
+void Adapter::flush() {
+    queue_.flush(!held_keys_.empty());
+}
+
+void Adapter::refuse(Refusal reason) {
+    flush();
+    host_.refuse(reason);
+}
+
+void Adapter::go_on() {
     for (;;) {
         if (action_) {
             request_switch();
@@ -226,7 +238,7 @@ void Adapter::proceed() {
             const auto key = std::move(held_keys_.front());
             held_keys_.pop_front();
             if (!(key.released() ? released(key) : pressed(key))) {
-                host_.send_key(key);
+                queue_.send_held(key);
             }
         } else {
             request_switch();
@@ -248,6 +260,7 @@ void Adapter::start_action() {
         }
         return;
     }
+    flush();
     if (host_.read_primary(++request_)) {
         action_->asked = true;
         host_.start_answer_limit();
@@ -301,7 +314,7 @@ void Adapter::run_action(const Report& field) {
         wanted_.reset();
         controller_.reset();
         outdated_at_ = outdated_at;
-        host_.refuse(Refusal::TooLong);
+        refuse(Refusal::TooLong);
     }
     if (!commits_.empty()) {
         previous_report_ = report_;
@@ -312,7 +325,7 @@ void Adapter::run_action(const Report& field) {
 
 void Adapter::refuse_action(Refusal reason) {
     cancel_action();
-    host_.refuse(reason);
+    refuse(reason);
 }
 
 void Adapter::cancel_action() {
@@ -483,6 +496,7 @@ void Adapter::request_switch() {
         return;
     }
     const auto layout = *std::exchange(wanted_, std::nullopt);
+    flush();
     if (layout != engine_ && host_.switch_engine(layout)) {
         switching_ = layout;
         queue_.pause(true);

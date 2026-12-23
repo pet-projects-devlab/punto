@@ -20,6 +20,10 @@ enum class EraseWay {
     BackSpaces,  // forwarded keys; the text then waits until the application has handled them
 };
 
+// The longest text sent at once: a message of Wayland holds 4096 bytes, and one commit has to do. Applications cut
+// the text they report at about the same length.
+inline constexpr std::size_t kMaxBytes = 3900;
+
 // Bits of the IBus key state.
 namespace key_state {
 inline constexpr std::uint32_t kShift = 1U << 0;
@@ -64,7 +68,9 @@ public:
 
 // Sends erasing, text and following keys to the focused field strictly in order. Forwarded keys and committed
 // text reach a Wayland application by two channels and overtake each other, so what follows BackSpaces waits
-// until the field reports the erased text, or for a limited time. Pure logic, not thread-safe.
+// until the field reports the erased text, or for a limited time. GNOME Shell keeps only the last of several
+// commits in a row, so text is collected, with the characters of the held keys, until flush() or another output.
+// Pure logic, not thread-safe.
 class OutputQueue {
 public:
     explicit OutputQueue(OutputSink& sink);
@@ -86,8 +92,11 @@ public:
     [[nodiscard]] bool hold(const RawKey& key);
     void reported(const Report& report);
     void wait_expired();
-    // Sends the text collected so far.
-    void flush() {}
+    // Sends a key that is held back outside of the queue, as the held ones of the queue.
+    void send_held(const RawKey& key);
+    // Sends the collected text; to be called at the end of every event. `more_held`: keys are held back outside of
+    // the queue, too.
+    void flush(bool more_held = false);
     // While on, no replacement starts.
     void pause(bool on);
     // Nothing waits.
@@ -115,6 +124,8 @@ private:
 
     // Sends the next BackSpaces of the first entry.
     void send_portion();
+    void collect(const std::string& text);
+    void send_collected();
     // Keeps the text of the first entry, a started replacement.
     void keep_text();
     // Sends the entries in their order, up to a replacement that has to wait.
@@ -139,6 +150,11 @@ private:
     std::optional<Kept> kept_;
     // A key was pressed in the field since it got the focus.
     bool key_pressed_ = false;
+    std::string collected_;  // text not sent yet
+    // A held key was sent as a key event: the characters after it are, too, until nothing is held any more.
+    bool sends_keys_ = false;
+    // Codes of held presses that were not sent as key events: their releases are not either.
+    std::vector<std::uint32_t> swallowed_;
 };
 
 }  // namespace punto::ibus

@@ -120,8 +120,12 @@ private:
     // The last report of the field without its selection, which does not count.
     [[nodiscard]] Report nothing_selected() const;
     // Goes on with what waits for the output, the own switch or the action: the action itself, then the keys held
-    // back by it, then the switch. To be called at the end of every event.
+    // back by it, then the switch. To be called at the end of every event: sends the collected text.
     void proceed();
+    void go_on();
+    // Sends the collected text; also needed before every effect that does not go through the queue.
+    void flush();
+    void refuse(Refusal reason);
     // Runs the action, or asks for the selection first.
     void start_action();
     // Lets the controller carry out the action on the selection of `field`.
