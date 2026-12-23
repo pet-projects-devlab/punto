@@ -16,6 +16,6 @@ done
 gjs -c '
 const [, bytes] = imports.gi.GLib.file_get_contents("metadata.json");
 const data = JSON.parse(new TextDecoder().decode(bytes));
-if (data.uuid !== "punto@devlab.by" || JSON.stringify(data["shell-version"]) !== "[\"46\"]")
+if (data.uuid !== "punto@devlab.by" || JSON.stringify(data["shell-version"]) !== "[\"50\"]")
     throw new Error(`metadata.json: ${JSON.stringify(data)}`);' || result=1
 exit $result
