@@ -653,6 +653,20 @@ TEST_CASE("Long replacement is one commit") {
         f.undo_time();
         CHECK(f.finish() == Lines{"backspace 1000", "commit " + repeated(1000, "а")});
     }
+    SECTION("whose text waits longer for more characters") {
+        f.select(repeated(1000, "а"));
+        f.action();
+        f.report(std::string(1000, 'f'));
+        f.action();
+        f.undo_time();
+        CHECK(f.host.wait == 1030ms);
+        f.host.time += 400ms;
+        f.report(std::string(500, 'f'));
+        CHECK(f.host.wait == 1030ms);
+        f.host.take();
+        f.report("");
+        CHECK(f.finish() == Lines{"commit " + repeated(1000, "а")});
+    }
     SECTION("also when the next hotkey sends the text of the undo") {
         f.select(repeated(1000, "а"));
         f.action();
@@ -674,6 +688,7 @@ TEST_CASE("Held selection hotkey acts once") {
     CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
     CHECK(f.host.take() == Lines{"commit привет"});
     // Selected again, so that a second action would show.
+    f.report("привет");
     f.select("ghbdtn");
     f.host.time += 600ms;
     CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
@@ -761,6 +776,24 @@ TEST_CASE("Same hotkey undoes the action") {
     CHECK(f.host.take() == Lines{"backspace 6"});
     f.report("");
     CHECK(f.host.take() == Lines{"commit ghbdtn", "switch us"});
+}
+
+TEST_CASE("Selection repeated after its replacement does not count") {
+    Fixture f;
+    f.host.attached = true;
+    f.focus();
+    f.select("ghbdtn");
+    f.action();
+    f.finish_switch();
+    CHECK(f.host.take() == Lines{"commit привет", "switch ru"});
+    f.select("ghbdtn");  // the host repeats it to the new engine
+    f.action();
+    CHECK(f.host.take() == Lines{"read 1"});
+    f.answer("");
+    f.undo_time();
+    f.report("привет");
+    f.report("");
+    CHECK(f.finish() == Lines{"backspace 6", "commit ghbdtn", "switch us"});
 }
 
 TEST_CASE("Undo in an XWayland field erases directly") {
@@ -1066,6 +1099,18 @@ TEST_CASE("Keys pressed before the answer follow the action") {
         CHECK(f.host.take() == Lines{"read 3"});
         f.answer("");
         CHECK(f.host.take() == Lines{"key x", "release x", "key y", "release y"});
+    }
+    SECTION("the hotkey pressed twice converts and restores") {
+        CHECK(f.adapter.key(f.engine, press(kPause, "", key_state::kShift)));
+        CHECK(f.adapter.key(f.engine, release(kPause, "", key_state::kShift)));
+        CHECK_FALSE(f.adapter.key(f.engine, release(kShiftL, "", key_state::kShift)));
+        f.answer("vbh");
+        f.finish_switch();
+        CHECK(f.host.take() == Lines{"commit мир", "switch ru", "read 2"});
+        f.report("мир");
+        f.answer("");
+        f.undo_time();
+        CHECK(f.finish() == Lines{"backspace 3", "commit vbh", "switch us"});
     }
     SECTION("a letter cancels an undo that waits for Shift") {
         f.answer("vbh");

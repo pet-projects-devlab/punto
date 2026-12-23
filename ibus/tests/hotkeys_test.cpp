@@ -19,7 +19,8 @@ constexpr std::uint32_t kF12 = 0xFFC9;
 
 std::uint32_t keyval_of(const std::string& name) {
     static const std::map<std::string, std::uint32_t> keys{
-        {"Pause", kPause}, {"Break", kBreak}, {"F12", kF12}, {"a", 'a'}, {"k", 'k'}, {"Cyrillic_ka", 0x6CB}};
+        {"Pause", kPause}, {"Break", kBreak}, {"F12", kF12}, {"a", 'a'}, {"k", 'k'}, {"Cyrillic_ka", 0x6CB},
+        {"KP_1", 0xFFB1}, {"KP_Add", 0xFFAB}, {"KP_Enter", 0xFF8D}};
     const auto key = keys.find(name);
     return key != keys.end() ? key->second : 0;
 }
@@ -51,8 +52,10 @@ TEST_CASE("Accelerators are read") {
     CHECK(matches("<Super>k", 'K', super));  // with Caps Lock
     CHECK_FALSE(matches("<Super>k", 'k', none));
     CHECK(matches("F12", kF12, none));
+    CHECK(matches("<Control>KP_1", 0xFFB1, {.ctrl = true}));
+    CHECK(matches("KP_Enter", 0xFF8D, none));
 
-    for (const auto* entry : {"<Shift>", "a", "<Shift>a", "Cyrillic_ka", "<Foo>Pause", "<ShiftPause", "NoSuchKey", ""}) {
+    for (const auto* entry : {"<Shift>", "a", "<Shift>a", "Cyrillic_ka", "KP_1", "<Shift>KP_Add", "<Foo>Pause", "<ShiftPause", "NoSuchKey", ""}) {
         CAPTURE(entry);
         CHECK_FALSE(parse_accelerator(entry, keyval_of));
     }
