@@ -1,6 +1,6 @@
 # Built by tools/package/build.sh, which passes the project version as punto_version and provides the
 # source tarball made from HEAD with `git archive`. One spec for Fedora and openSUSE.
-%{!?punto_version:%global punto_version 0.3.2}
+%{!?punto_version:%global punto_version 0.4.0}
 
 Name:           fcitx5-punto
 Version:        %{punto_version}
@@ -90,6 +90,9 @@ echo "punto: log out and in again, or start Punto from the application menu."
 %config(noreplace) %{_sysconfdir}/xdg/autostart/punto.desktop
 
 %changelog
+* Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.4.0-1
+- Shared conversion controller; no change in behavior.
+
 * Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.3.2-1
 - Fix a layout switch when the modifier is released before Pause.
 

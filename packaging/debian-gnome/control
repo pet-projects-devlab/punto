@@ -1,0 +1,31 @@
+Source: punto-gnome
+Section: utils
+Priority: optional
+Maintainer: Pet Projects <pet.projects@devlab.by>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               pkgconf,
+               libibus-1.0-dev,
+               ibus <!nocheck>,
+               gjs <!nocheck>,
+               catch2 <!nocheck>,
+               dbus-daemon <!nocheck>,
+               libglib2.0-bin <!nocheck>,
+               libglib2.0-dev-bin <!nocheck>,
+               locales <!nocheck>
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: punto-gnome
+Architecture: any
+Depends: ${shlibs:Depends},
+         ${misc:Depends},
+         ibus (>= 1.5.29),
+         gnome-shell (>= 46~),
+         gnome-shell (<< 47~),
+         dconf-gsettings-backend | gsettings-backend
+Description: Converts text typed in the wrong keyboard layout, for GNOME
+ Punto converts the last word or the selected text typed in the wrong keyboard
+ layout (Russian and English) on a hotkey and switches the layout, with undo.
+ This package has the IBus engine, the extension for GNOME Shell 46 and the
+ command punto-gnome-setup, which every user runs once.

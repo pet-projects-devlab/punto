@@ -1,0 +1,6 @@
+punto-gnome (0.4.0-1) noble; urgency=medium
+
+  * First package: the IBus engine, the GNOME Shell extension and the command
+    punto-gnome-setup for GNOME 46.
+
+ -- Pet Projects <pet.projects@devlab.by>  Wed, 23 Dec 2026 18:00:00 +0000
