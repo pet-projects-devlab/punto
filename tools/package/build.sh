@@ -545,7 +545,8 @@ as_user() {
 # expect_hint <log of apt> <hint>: the hint is the only line of the package in the log; adds to `problem` otherwise.
 expect_hint() {
     local got
-    got=$(grep "^$GNOME_PKGNAME: " "$1")
+    # apt gives the scripts a terminal, so the lines end with CR LF.
+    got=$(tr -d '\r' < "$1" | grep "^$GNOME_PKGNAME: ")
     [[ $got == "$2" ]] || problem+=" [expected: $2; got: ${got:-nothing}]"
 }
 
