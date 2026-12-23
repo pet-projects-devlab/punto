@@ -131,6 +131,9 @@ private:
     std::vector<std::pair<FieldId, std::string>> late_;
 };
 
+constexpr Hotkey kHotkeys[] = {Hotkey::ConvertWord, Hotkey::ConvertSelection, Hotkey::InvertCase,
+                               Hotkey::Transliterate, Hotkey::NumberToWords};
+
 // A host where the word `ghbdtn` was typed and the last word hotkey pressed: `привет` waits.
 void convert_typed_word(Host& host) {
     host.type("ghbdtn");
@@ -230,4 +233,74 @@ TEST_CASE("Reset from outside forgets the word") {
     host.press_hotkey(Hotkey::ConvertWord);
     host.expire(Timer::Commit);
     CHECK(host.take() == Lines{"layout ru"});
+}
+
+TEST_CASE("Nothing is consumed or tracked where Punto is off") {
+    Host host;
+    bool disabled = false;
+    SECTION("disabled") {
+        disabled = true;
+        host.controller.configure({.enabled = false, .excluded_programs = {}});
+    }
+    SECTION("excluded program") {
+        host.program_name = "org.kde.kate";
+        host.controller.configure({.enabled = true, .excluded_programs = {"kate"}});
+    }
+    host.log.clear();
+    host.held_report = Report{"ghbdtn", 6, 0};
+    host.type("ghbdtn");
+    host.controller.committed(kField, "ghbdtn");
+    CHECK(host.log == Lines{"key g", "key h", "key b", "key d", "key t", "key n"});
+    host.log.clear();
+    for (const auto hotkey : kHotkeys) {
+        CHECK_FALSE(host.press_hotkey(hotkey, {.alt = true}));
+        host.controller.release({});
+        host.expire(Timer::Undo);
+        host.expire(Timer::Commit);
+    }
+    host.controller.reported(kField);
+    host.controller.focus_out(kField);
+    host.controller.focus_in(kField);
+    CHECK(host.log == Lines(5, "key "));
+
+    // Nothing between these keys and the hotkey forgets them, except the new settings.
+    host.type("ghbdtn");
+    host.controller.committed(kField, "ghbdtn");
+    host.program_name = "app";
+    if (disabled) {
+        host.controller.configure({});
+    }
+    host.take();
+    host.press_hotkey(Hotkey::ConvertWord);
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"layout ru"});
+}
+
+TEST_CASE("Program of the latest key press is remembered everywhere") {
+    Host host;
+    CHECK(host.controller.last_program().empty());
+    host.controller.configure({.enabled = true, .excluded_programs = {"excluded"}});
+    host.program_name = "excluded";
+    host.press_character("a");
+    CHECK(host.controller.last_program() == "excluded");
+    host.program_name = "other";
+    host.controller.focus_out(kField);
+    host.controller.focus_in(kOther);
+    CHECK(host.controller.last_program() == "excluded");
+    host.program_name.clear();
+    host.press_character("a");
+    CHECK(host.controller.last_program().empty());
+}
+
+TEST_CASE("New settings finish a conversion and forget the rest") {
+    Host host;
+    convert_typed_word(host);
+    host.controller.configure({.enabled = false, .excluded_programs = {}});
+    CHECK(host.take() == Lines{"commit привет"});
+    host.expire(Timer::Commit);
+    CHECK(host.take().empty());
+    host.controller.configure({});
+    host.press_hotkey(Hotkey::ConvertWord);
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"layout us"});
 }
