@@ -46,9 +46,11 @@ in one input method group.
 ## Architecture
 
 - `core/` — a portable C++20 library with all the logic: layout conversion, case, transliteration, number to
-  words, program exceptions. It has no platform dependencies and is covered by unit tests.
-- `fcitx5/` — the Fcitx5 addon, a thin adapter. It sees the keystrokes and the focused program, replaces the
-  text and switches the layout through Fcitx5.
+  words, program exceptions, and the controller every input-method adapter shares: what is erased, committed
+  and switched, in which order and when, and the undo. It has no platform dependencies and is covered by unit
+  tests.
+- `fcitx5/` — the Fcitx5 addon, a thin adapter. It matches the hotkeys, passes the events of Fcitx5 to the
+  controller and carries out its requests: replaces the text and switches the layout through Fcitx5.
 - `tray/` — the Qt6 tray program `punto`. It talks to the addon over the Fcitx5 D-Bus interface.
 
 ## Building from source
