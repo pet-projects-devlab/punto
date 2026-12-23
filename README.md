@@ -52,8 +52,39 @@ sudo pacman -U ./fcitx5-punto-0.4.0-1-x86_64.pkg.tar.zst ./punto-0.4.0-1-x86_64.
 
 On Ubuntu take the files with your release in the name (`lsb_release -rs` prints it): those for the other release do not install.
 
-Then restart Fcitx5 (`fcitx5 -r`) or log out and in. Fcitx5 must have both the US and Russian keyboard layouts
-in one input method group.
+Then log out and in again. (In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma started keeps running, without Punto.)
+Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the next section sets that up.
+
+#### Setting up Fcitx5 with a script
+
+If Fcitx5 is not set up yet, a script from the folder [setup](setup) does it. Take the one for your distribution:
+
+| Script | For | Checked with |
+|---|---|---|
+| `fcitx5-setup-ubuntu.sh` | Kubuntu or Ubuntu 26.04 with KDE Plasma, Wayland and X11 | 26.04.1, Plasma 6.6.7, Fcitx5 5.1.19 |
+| `fcitx5-setup-fedora.sh` | Fedora KDE, Wayland | 45, Plasma 6.8.4, Fcitx5 5.1.25 |
+| `fcitx5-setup-opensuse.sh` | openSUSE Tumbleweed with KDE Plasma, Wayland | December 2026, Plasma 6.8.4, Fcitx5 5.1.23 |
+| `fcitx5-setup-arch.sh` | Arch Linux with KDE Plasma, Wayland | December 2026, Plasma 6.8.4, Fcitx5 5.1.25 |
+| `fcitx5-setup-manjaro.sh` | Manjaro KDE, Wayland | 27.1, Plasma 6.8.4, Fcitx5 5.1.25 |
+
+Run it in the Plasma session as your normal user, in the folder that holds it, for example on Ubuntu:
+
+```bash
+bash fcitx5-setup-ubuntu.sh
+```
+
+Then log out and in again. The script
+
+- installs Fcitx5 with the package manager of the distribution (only this step asks for `sudo`);
+- selects Fcitx5 as the virtual keyboard of Plasma and puts the US and Russian layouts into one group; Fcitx5 switches the layouts
+  from now on, so English (US) stays as the only layout in the KDE settings;
+- sets **Super+Space** and **Ctrl+Space** to switch the layout, one layout for all windows;
+- shows a flag in the tray, and the layout name in the screen centre when the layout changes.
+
+Files that have to change are copied to `~/.config/fcitx5-setup-backup-<date>-<time>/` first; to go back, copy them from there. A
+second run changes nothing when everything is in place. The scripts do not install Punto, do not upgrade the system (on Arch and
+Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
+Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
 
 ### GNOME (Ubuntu 24.04)
 
@@ -92,6 +123,8 @@ Then log out and in again.
   and "Punto Russian".
 - `gnome/` — the GNOME Shell extension, which switches the input source for the engine and has the panel icon and the
   preferences window, and the command `punto-gnome-setup`.
+
+- `setup/` — the scripts that set up Fcitx5 on KDE. They are generated: change `setup/src/`, then run `setup/generate.sh`.
 
 ## Building from source
 
