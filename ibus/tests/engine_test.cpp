@@ -163,3 +163,19 @@ TEST_CASE("Engine destroyed while a replacement waits") {
     CHECK(run_until([&] { return client.text == "привет"; }));
     CHECK(client.deletions() == 0);
 }
+
+TEST_CASE("Application focused after the engine became active reports its text") {
+    {
+        Client earlier(kShell);
+        earlier.focus_in();
+        REQUIRE(activate("punto-us"));
+    }
+    // Nobody has the focus now, as at the start of a session.
+    Client client(kShell, 100ms);
+    client.focus_in();
+    run_for(30ms);
+    client.type("ab ghbdtn");
+    client.hotkey();
+    CHECK(run_until([&] { return !client.commits().empty(); }));
+    CHECK(client.text == "ab привет");
+}
