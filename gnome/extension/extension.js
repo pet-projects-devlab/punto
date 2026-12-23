@@ -40,6 +40,7 @@ export default class PuntoExtension extends Extension {
         this._indicator = new Indicator(this._icon, this._texts, {
             onToggled: on => this._settings?.set_boolean('enabled', on),
             onExcluded: on => this._exclude(on),
+            onSettings: () => this.openPreferences(),
         });
         Main.panel.addToStatusArea(this.uuid, this._indicator);
         this._reviver = new Reviver(() => reactivate(this._sources), CLOCK);

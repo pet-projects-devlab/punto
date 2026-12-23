@@ -7,11 +7,11 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 const BRIGHT = 255;
 const DIMMED = 110;
 
-// The icon in the panel; its menu has the switch, the switch for the focused program and one line for a hint.
+// The icon in the panel; its menu has the switch, the switch for the focused program, one line for a hint and the entry for the settings.
 export const Indicator = GObject.registerClass(
 class PuntoIndicator extends PanelMenu.Button {
-    // onToggled(boolean) and onExcluded(boolean) when the user moved the switches.
-    _init(icon, texts, {onToggled, onExcluded}) {
+    // onToggled(boolean) and onExcluded(boolean) when the user moved the switches, onSettings() for the settings.
+    _init(icon, texts, {onToggled, onExcluded, onSettings}) {
         super._init(0.5, 'Punto');
         this._texts = texts;
         this._icon = new St.Icon({
@@ -27,6 +27,9 @@ class PuntoIndicator extends PanelMenu.Button {
         this.menu.addMenuItem(this._exception);
         this._hint = new PopupMenu.PopupMenuItem('', {reactive: false});
         this.menu.addMenuItem(this._hint);
+        const settings = new PopupMenu.PopupMenuItem(texts.settings);
+        settings.connect('activate', () => onSettings());
+        this.menu.addMenuItem(settings);
     }
 
     // `state` comes from view().
