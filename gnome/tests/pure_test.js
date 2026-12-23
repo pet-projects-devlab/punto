@@ -1,4 +1,5 @@
 import {programName} from '../extension/program.js';
+import {isListed, sameProgram, withProgram} from '../extension/programs.js';
 import {Reviver} from '../extension/reviver.js';
 import {missing, reactivate, switchTo} from '../extension/sources.js';
 import {texts} from '../extension/texts.js';
@@ -49,6 +50,64 @@ test('Hint for the missing part', () => {
     equal(state({}), {hint: null, switchUsable: true}, 'nothing');
     for (const hint of ['noSettings', 'noSources', 'noEngine'])
         equal(typeof texts(['C'])[hint], 'string', hint);
+});
+
+// The cases of core/tests/programs_test.cpp: both sides must agree.
+test('Names match as in the engine', () => {
+    for (const [a, b, same] of [
+        ['firefox', ' Firefox ', true],
+        ['org.mozilla.firefox', 'firefox', true],
+        ['kate', '\tKATE ', true],
+        [' org.kde.Kate ', 'kate', true],
+        ['org.kde.konsole', 'org.kde.konsole', true],
+        ['org.kde.konsole', 'com.example.konsole', false],
+        ['kate', 'kate-beta', false],
+        ['bin', 'soffice.bin', false],
+        ['kate', 'org..kate', false],
+        ['kate', '.org.kate', false],
+        ['', '', false],
+        [' ', '  ', false],
+        ['Правка', 'правка', false],
+    ]) {
+        equal(sameProgram(a, b), same, `'${a}' and '${b}'`);
+        equal(sameProgram(b, a), same, `'${b}' and '${a}'`);
+    }
+    equal(isListed(['', '  ', 'kate'], 'org.kde.kate'), true, 'listed');
+    equal(isListed(['', '  ', 'kate'], ''), false, 'blank name listed');
+});
+
+test('Switch adds and removes the program', () => {
+    const list = ['kate', 'Firefox', 'org.mozilla.firefox'];
+    const without = withProgram(list, 'firefox', false);
+    equal(without, ['kate'], 'off');
+    equal(withProgram(without, 'firefox', true), ['kate', 'firefox'], 'on');
+    equal(withProgram(['Firefox'], 'firefox', true), ['Firefox'], 'on twice');
+    equal(list.length, 3, 'the list itself');
+});
+
+test('State of the exception switch', () => {
+    const state = changed => view({
+        ...COMPLETE, program: 'firefox', programLabel: 'Firefox', excluded: [], ...changed,
+    }).exception;
+    equal(state({}), {on: false, label: 'Firefox'}, 'not listed');
+    equal(state({excluded: ['org.mozilla.Firefox']}), {on: true, label: 'Firefox'}, 'listed');
+    equal(state({programLabel: ''}), {on: false, label: 'firefox'}, 'application without a name');
+    equal(state({program: ''}), null, 'no program');
+    equal(state({settings: false}), null, 'no settings');
+    equal(state({desktop: true}), null, 'desktop icons');
+    equal(texts(['C']).exception('Firefox'), 'Do not work in Firefox', 'English text');
+    equal(texts(['ru']).exception('Firefox'), 'Не работать в Firefox', 'Russian text');
+    // The exception does not dim the icon.
+    equal(view({...COMPLETE, program: 'firefox', excluded: ['firefox']}).bright, true, 'bright');
+});
+
+test('Refusals have texts in both languages', () => {
+    const all = language => ['program', 'too-long', 'no-answer', 'other'].map(
+        reason => texts([language]).refusals?.[reason] ?? null);
+    equal(all('C'), ['Punto cannot change selected text in this program', 'The text is too long for Punto',
+        'The program did not answer Punto', null], 'English');
+    equal(all('ru'), ['В этой программе Punto не может изменить выделенный текст', 'Текст слишком длинный для Punto',
+        'Программа не ответила Punto', null], 'Russian');
 });
 
 // The part of the InputSourceManager of the Shell that the extension uses.
