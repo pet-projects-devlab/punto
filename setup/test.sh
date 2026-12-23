@@ -1,0 +1,365 @@
+#!/usr/bin/env bash
+# Tests of the setup scripts: every script runs in a clean container of its distribution, without a desktop session.
+#
+# Usage: setup/test.sh <ubuntu|fedora|opensuse|arch|manjaro|all>
+#
+# Needs podman. Only the one script is copied to the home folder of the user `tester`, who has sudo without a password.
+# Every check prints "PASS: <scenario>" or "FAIL: <scenario>"; any FAIL makes the exit code non-zero. `all` tests the
+# distributions at the same time and keeps one log for each in build/setup-tests/.
+set -euo pipefail
+
+readonly DISTROS=(ubuntu fedora opensuse arch manjaro)
+here=$(cd "$(dirname "$0")" && pwd)
+
+# ------------------------------------------------------------------------------------------------ outside: the containers
+
+usage() {
+    echo "Usage: $(basename "$0") <${DISTROS[*]} all>" >&2
+    exit 2
+}
+
+# The image of the distribution with its packages up to date and with what every KDE Plasma installation has.
+containerfile() {
+    local user='RUN useradd -m tester && echo "tester ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester'
+    case $1 in
+        ubuntu) echo 'FROM docker.io/library/ubuntu:26.04' ;;
+        fedora) echo 'FROM registry.fedoraproject.org/fedora:45' ;;
+        opensuse) echo 'FROM registry.opensuse.org/opensuse/tumbleweed:latest' ;;
+        arch) echo 'FROM docker.io/library/archlinux:latest' ;;
+        manjaro) echo 'FROM docker.io/manjarolinux/base:latest' ;;
+    esac
+    # A new day gets new packages, a second run on the same day uses the cache.
+    echo 'ARG DAY'
+    case $1 in
+        ubuntu)
+            echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo libkf6config-bin systemd procps'
+            # im-config logs with systemd-cat, which fails without the journal of a running system.
+            echo 'RUN rm /usr/bin/systemd-cat'
+            ;;
+        fedora)
+            # The mirrors of this repository often fail in containers; nothing here needs it.
+            echo 'RUN echo $DAY && sed -i "s/^enabled=1/enabled=0/" /usr/share/dnf5/repos.d/fedora-cisco-openh264.repo'
+            echo 'RUN dnf install -y sudo kf6-kconfig systemd procps-ng gawk findutils diffutils'
+            ;;
+        opensuse) echo 'RUN echo $DAY && zypper -n refresh && zypper -n dup && zypper -n install sudo kf6-kconfig systemd procps gawk findutils diffutils shadow' ;;
+        manjaro)
+            # The image is months old: its keyring must come first.
+            echo 'RUN echo $DAY && pacman -Sy --noconfirm archlinux-keyring manjaro-keyring && pacman-key --populate && pacman -Su --noconfirm'
+            echo 'RUN pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils'
+            ;;
+        arch) echo 'RUN echo $DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils' ;;
+    esac
+    echo "$user"
+}
+
+test_distro() {
+    local distro=$1 script=$here/fcitx5-setup-$1.sh image=localhost/punto-setup-test:$1 container status=0
+    [[ -f $script ]] || { echo "FAIL: Script works as a single file ($(basename "$script") is missing)"; return 1; }
+    containerfile "$distro" | podman build -q --build-arg "DAY=$(date +%F)" -t "$image" -f - "$here/tests" >/dev/null
+    container=$(podman run -d --rm --init "$image" sleep 1800)
+    podman cp "$script" "$container:/home/tester/"
+    podman cp "$here/test.sh" "$container:/root/test.sh"
+    podman exec "$container" bash /root/test.sh --inside "$distro" || status=1
+    podman kill "$container" >/dev/null
+    return "$status"
+}
+
+# ------------------------------------------------------------------------------------------------- inside: the scenarios
+
+pass() { echo "PASS: $*"; }
+fail() { echo "FAIL: $*"; failed=1; }
+
+# check SCENARIO: reports the scenario; `problems` collects what the lines before it found wrong.
+problems=()
+problem() { problems+=("$*"); }
+check() {
+    if [[ ${#problems[@]} -eq 0 ]]; then pass "$1"; else
+        fail "$1"
+        printf '    %s\n' "${problems[@]}"
+        [[ ! -s /tmp/out ]] || sed 's/^/    | /' /tmp/out | tail -n 25
+    fi
+    problems=()
+}
+want() { "$@" >/dev/null 2>&1 || problem "not true: $*"; }
+want_not() { ! "$@" >/dev/null 2>&1 || problem "true, but should not be: $*"; }
+says() { grep -qiF -- "$1" /tmp/out || problem "the output does not say: $1"; }
+says_not() { ! grep -qiF -- "$1" /tmp/out || problem "the output says: $1"; }
+
+# run [VAR=value...]: the script as tester, in the home folder $home. Its output is in /tmp/out, its exit code in $code.
+run() {
+    code=0
+    (cd / && sudo -u tester env -i "HOME=$home" USER=tester LANG=C.UTF-8 PATH=/usr/local/bin:/usr/bin:/bin "$@" \
+        bash "/home/tester/$script") >/tmp/out 2>&1 </dev/null || code=$?
+}
+exits() { [[ $code -eq $1 ]] || problem "exit code $code instead of $1"; }
+fails() { [[ $code -ne 0 ]] || problem "exit code 0"; }
+new_home() { home=$1; install -d -o tester -g "$(id -gn tester)" "$home"; }
+as_tester() { sudo -u tester env -i "HOME=$home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$@"; }
+put_file() { as_tester mkdir -p "$(dirname "$1")" </dev/null; as_tester tee "$1" >/dev/null; }
+
+packages() {
+    case $distro in
+        ubuntu) dpkg-query -W ;;
+        arch | manjaro) pacman -Q ;;
+        *) rpm -qa | sort ;;
+    esac
+}
+installed() {
+    case $distro in
+        ubuntu) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
+        arch | manjaro) pacman -Q "$1" ;;
+        *) rpm -q "$1" ;;
+    esac
+}
+# Everything in a folder: names, kinds, link targets and contents.
+state() { (cd "$1" && find . -printf '%P %y %m %l\n' | sort && find . -type f -print0 | sort -z | xargs -0r sha256sum); }
+backups() { find "$home/.config" -maxdepth 1 -name 'fcitx5-setup-backup-*' 2>/dev/null; }
+setting() { as_tester kreadconfig6 --file "$1" --group "$2" --key "$3"; }
+im() { setting kwinrc Wayland InputMethod; }
+is() { [[ $1 == "$2" ]] || problem "\"$1\" instead of \"$2\""; }
+still() { # folder, its earlier state
+    local now; now=$(state "$1")
+    [[ $now == "$2" ]] || problem "changed in $1:"$'\n'"$(diff <(echo "$2") <(echo "$now") | head -n 8)"
+}
+
+# What the scenarios "is refused" have in common: nothing was installed or written.
+nothing_done() {
+    fails
+    is "$(packages | sha256sum)" "$packages_before"
+    still "$home" "$home_before"
+}
+
+os_release() { # sed commands: a changed copy of the original file
+    rm -f /etc/os-release
+    sed "$@" /root/os-release >/etc/os-release
+}
+
+inside() {
+    distro=$1 script=fcitx5-setup-$1.sh failed=0
+    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected
+    case $distro in
+        ubuntu) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Ubuntu 26.04' ;;
+        fedora) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool dbus-tools' expected='Fedora' ;;
+        opensuse) list='fcitx5 fcitx5-qt6 fcitx5-gtk3 fcitx5-gtk4 fcitx5-configtool dbus-1-tools' expected='openSUSE Tumbleweed' ;;
+        arch) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool' expected='Arch Linux' ;;
+        manjaro) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool' expected='Manjaro' ;;
+    esac
+    cp -L /etc/os-release /root/os-release
+    home=/home/tester
+    packages_before=$(packages | sha256sum)
+    home_before=$(state "$home")
+
+    # --- nothing is installed yet
+    other='s/^ID=.*/ID=debian/; s/^VERSION_ID=.*/VERSION_ID="13"/'
+    os_release "$other"; run; nothing_done; says "$expected"
+    # A derivative names its parent in ID_LIKE.
+    os_release "s/^ID=.*/ID=neon\nID_LIKE=\"$(. /root/os-release; echo "$ID")\"/"; run; nothing_done; says "$expected"
+    if [[ $distro == ubuntu ]]; then
+        os_release 's/^VERSION_ID=.*/VERSION_ID="24.04"/'; run; nothing_done; says "$expected"
+    fi
+    if [[ $distro == opensuse ]]; then
+        os_release 's/^ID=.*/ID="opensuse-leap"/'; run; nothing_done; says "$expected"
+    fi
+    os_release ''
+    check "Another distribution is refused"
+
+    code=0; HOME=$home bash "$home/$script" >/tmp/out 2>&1 || code=$?
+    nothing_done; says "normal user"
+    check "Root is refused"
+
+    for tool in kwriteconfig6 kreadconfig6; do
+        mv "/usr/bin/$tool" /root/; run; mv "/root/$tool" /usr/bin/
+        nothing_done; says "KDE Plasma 6"
+    done
+    check "System without Plasma 6 is refused"
+
+    # sudo that refuses everything stands for a package manager that fails.
+    mkdir -p /root/stub /opt/stub
+    printf '#!/bin/sh\nexit 1\n' >/opt/stub/sudo; chmod 755 /opt/stub/sudo
+    echo '[Wayland]
+InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwinrc"
+    before=$(state "$home")
+    run PATH=/opt/stub:/usr/bin:/bin
+    fails; still "$home" "$before"
+    case $distro in arch | manjaro) says "sudo pacman -Syu" ;; esac
+    check "Failed installation changes no settings"
+    rm -r "$home/.config" /opt/stub/sudo
+
+    # --- the first run
+    run; exits 0
+    check "Script works as a single file"
+    cp /tmp/out /tmp/first-run
+    for package in $list; do want installed "$package"; done
+    check "Packages are installed"
+    says "log out"; says "https://github.com/pet-projects-devlab/punto/releases"
+    want test -s "$home/.config/fcitx5/profile"
+    want test -L "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
+    check "No user session"
+
+    config=$home/.config
+    is "$(im)" "$std"
+    is "$(setting kxkbrc Layout Use)" true; is "$(setting kxkbrc Layout LayoutList)" us
+    is "$(setting kxkbrc Layout VariantList)" ''; is "$(setting kxkbrc Layout DisplayNames)" ''
+    is "$(grep -E '^(Name|DefaultIM|Default Layout)=' "$config/fcitx5/profile" | xargs)" \
+        "$(echo 'Name="Группа 1" Default Layout=us DefaultIM=keyboard-ru Name=keyboard-us Name=keyboard-ru' | xargs)"
+    is "$(grep -A1 'TriggerKeys\]' "$config/fcitx5/config" | tail -1)" '0=Control+space'
+    is "$(grep -A1 'EnumerateForwardKeys\]' "$config/fcitx5/config" | tail -1)" '0=Super+space'
+    is "$(grep -A1 'EnumerateGroupForwardKeys\]' "$config/fcitx5/config" | tail -1)" ''
+    is "$(grep -A1 'EnumerateGroupBackwardKeys\]' "$config/fcitx5/config" | tail -1)" ''
+    want grep -qx 'ShareInputState=All' "$config/fcitx5/config"
+    want grep -qx 'ShowInputMethodInformation=False' "$config/fcitx5/config"
+    want grep -qx 'showInputMethodInformationWhenFocusIn=False' "$config/fcitx5/config"
+    want_not ls -d "$config/environment.d" "$config/plasma-workspace/env"
+    check "Settings files are written"
+
+    local data=$home/.local/share
+    for lang in us ru; do
+        want grep -q '</svg>' "$data/icons/hicolor/scalable/apps/punto-flag-$lang.svg"
+        want grep -qx "Icon=punto-flag-$lang" "$data/fcitx5/inputmethod/keyboard-$lang.conf"
+    done
+    want test -x "$home/.local/bin/fcitx5-layout-osd"
+    want bash -n "$home/.local/bin/fcitx5-layout-osd"
+    want grep -qx 'ExecStart=%h/.local/bin/fcitx5-layout-osd' "$config/systemd/user/fcitx5-layout-osd.service"
+    check "Indicator files are written"
+
+    if [[ $distro == ubuntu ]]; then
+        is "$(grep -c '^run_im fcitx5$' "$home/.xinputrc")" 1
+        # an earlier choice is backed up
+        new_home /home/tester/other-im
+        echo 'run_im ibus' | put_file "$home/.xinputrc"
+        run; exits 0
+        want grep -qx 'run_im fcitx5' "$home/.xinputrc"
+        is "$(cat "$(backups)/.xinputrc")" 'run_im ibus'
+        home=/home/tester
+        check "Ubuntu selects Fcitx5 for X11"
+    fi
+
+    # --- the second run, also after Fcitx5 rewrote its files with comments, defaults and other empty values
+    first=$(state "$home")
+    run; exits 0; says "already"
+    still "$home" "$first"; is "$(backups)" ''
+    sed -i 's/^Layout=$/# Layout=/' "$config/fcitx5/profile"
+    sed -i 's/^EnumerateWithTriggerKeys=True$/# &/; s/^\[Behavior\]$/&\n# Active By Default\nActiveByDefault=False/
+        /^\[Hotkey\/EnumerateGroup/d; s/^\[Hotkey\]$/&\nEnumerateGroupForwardKeys=\nEnumerateGroupBackwardKeys=/' "$config/fcitx5/config"
+    first=$(state "$home")
+    run; exits 0
+    still "$home" "$first"; is "$(backups)" ''
+    check "Second run changes nothing"
+
+    # --- a setting that was changed is found and put back, the old file is in the backup
+    local change file
+    for change in 'fcitx5/config:s/Super+space/Alt+space/' 'fcitx5/config:s/^EnumerateGroupForwardKeys=$/[Hotkey\/EnumerateGroupForwardKeys]\n0=Super+space/' \
+        'fcitx5/config:/^EnumerateGroupForwardKeys=$/d' 'fcitx5/config:s/ShareInputState=All/ShareInputState=No/' \
+        'fcitx5/profile:s/keyboard-ru/keyboard-by/' 'fcitx5/profile:/Items\/1/,/Layout/d' 'kxkbrc:s/^LayoutList=us/LayoutList=us,ru/' \
+        'kwinrc:s/^InputMethod=.*/InputMethod=/' 'systemd/user/fcitx5-layout-osd.service:s/always/no/'; do
+        new_home "/home/tester/change"
+        cp -a /home/tester/.config /home/tester/.local "$home/"; [[ $distro != ubuntu ]] || cp -a /home/tester/.xinputrc "$home/"
+        mkdir -p "$home/.config/systemd/user/graphical-session.target.wants"
+        ln -sfn "$home/.config/systemd/user/fcitx5-layout-osd.service" "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
+        file=$home/.config/${change%%:*}
+        sed -i "${change#*:}" "$file"; cp -a "$file" /tmp/changed
+        run; exits 0
+        want cmp /tmp/changed "$(backups)/.config/${change%%:*}"
+        run; exits 0; says "already"
+        [[ $(backups | wc -l) -eq 1 ]] || problem "$change: $(backups | wc -l) backup folders"
+        rm -rf "$home"
+    done
+
+    # --- a home folder with a space, and with files of the user
+    new_home "/home/tester/my home"
+    config=$home/.config
+    printf '[Compositing]\nEnabled=true\n\n[Wayland]\nInputMethod=/usr/share/applications/plasma-keyboard.desktop\n' | put_file "$config/kwinrc"
+    printf '[Layout]\nLayoutList=us,ru\nVariantList=,phonetic\nOptions=grp:alt_shift_toggle\n' | put_file "$config/kxkbrc"
+    printf '[Groups/0]\nName=Default\n' | put_file "$config/fcitx5/profile"
+    printf '[Hotkey/TriggerKeys]\n0=Zenkaku_Hankaku\n' | put_file "$config/fcitx5/config"
+    cp -a "$home" /tmp/before
+    run; exits 0
+    other=$(backups)
+    [[ $other =~ /fcitx5-setup-backup-[0-9]{8}-[0-9]{6}$ ]] || problem "backup folder: $other"
+    for file in kwinrc kxkbrc fcitx5/profile fcitx5/config; do want cmp "/tmp/before/.config/$file" "$other/.config/$file"; done
+    says "$other"
+    is "$(im)" "$std"; is "$(setting kxkbrc Layout LayoutList)" us; is "$(setting kxkbrc Layout VariantList)" ''
+    # settings the script does not own stay
+    is "$(setting kwinrc Compositing Enabled)" true; is "$(setting kxkbrc Layout Options)" grp:alt_shift_toggle
+    first=$(state "$home"); run; exits 0; still "$home" "$first"
+
+    # Configuration and data folders outside the home folder: their backup is inside the backup folder too.
+    new_home /home/tester/xdg
+    install -d -o tester /srv/conf /srv/data
+    echo old | put_file /srv/conf/fcitx5/profile; echo old | put_file /srv/data/fcitx5/inputmethod/keyboard-us.conf
+    run XDG_CONFIG_HOME=/srv/conf XDG_DATA_HOME=/srv/data; exits 0
+    [[ $(find "$(backups)" -type f -name profile -exec cat {} +) == old ]] || problem "no backup of the outer profile"
+    [[ $(find "$(backups)" -type f -name keyboard-us.conf -exec cat {} +) == old ]] || problem "no backup of the outer data file"
+    want grep -q 'keyboard-ru' /srv/conf/fcitx5/profile
+    want_not test -e "$home/.config/fcitx5"
+    check "Changed files are backed up"
+
+    # --- kwinrc without the group, and an entry the user chose
+    new_home /home/tester/nogroup
+    printf '[Compositing]\nEnabled=true\n' | put_file "$home/.config/kwinrc"
+    run; exits 0; is "$(im)" "$std"
+    new_home /home/tester/entry
+    printf '[Wayland]\nInputMethod=/home/tester/My-FCITX5-wrapper.desktop\n' | put_file "$home/.config/kwinrc"
+    run; exits 0; is "$(im)" /home/tester/My-FCITX5-wrapper.desktop
+    check "Selected Fcitx5 entry is kept"
+
+    # --- warnings
+    home=/home/tester
+    run XDG_SESSION_TYPE=wayland GTK_IM_MODULE=fcitx; exits 0; says GTK_IM_MODULE; says_not QT_IM_MODULE
+    run XDG_SESSION_TYPE=wayland QT_IM_MODULE=ibus; exits 0; says QT_IM_MODULE; says_not GTK_IM_MODULE
+    run XDG_SESSION_TYPE=wayland; exits 0; says_not IM_MODULE
+    check "Input method variables are reported"
+
+    if [[ $distro == fedora ]]; then
+        run; says_not "tested on"
+        os_release 's/^VERSION_ID=.*/VERSION_ID=44/'
+        run; exits 0; says "tested on Fedora 45"
+        os_release ''
+        check "Another Fedora release gets a warning"
+        want_not installed fcitx5-autostart; run; says_not "fcitx5-autostart"
+        dnf install -y fcitx5-autostart >/dev/null 2>&1
+        run; exits 0; says "sudo dnf remove fcitx5-autostart"
+        check "Fedora autostart package is reported"
+    fi
+
+    # --- interrupted: a folder that cannot be created, and a signal while the files are written
+    new_home /home/tester/broken
+    printf '[Wayland]\nInputMethod=/usr/share/applications/org.fcitx.Fcitx5.desktop\n' | put_file "$home/.config/kwinrc"
+    as_tester touch "$home/.local"
+    run; fails; is "$(im)" "$std"
+    new_home /home/tester/broken2
+    printf '[Wayland]\nInputMethod=/usr/share/applications/plasma-keyboard.desktop\n' | put_file "$home/.config/kwinrc"
+    as_tester touch "$home/.local"
+    run; fails; is "$(im)" "$std"
+    new_home /home/tester/broken3
+    printf '#!/bin/sh\nkill -TERM $PPID\nsleep 1\n' >/opt/stub/dbus-send; chmod 755 /opt/stub/dbus-send
+    run PATH=/opt/stub:/usr/bin:/bin; fails; is "$(im)" "$std"
+    check "Interrupted run leaves Fcitx5 selected"
+
+    exit "$failed"
+}
+
+# --------------------------------------------------------------------------------------------------------------------------
+
+[[ $# -ge 1 ]] || usage
+case $1 in
+    --inside) inside "$2" ;;
+    all)
+        logs=$here/../build/setup-tests
+        mkdir -p "$logs"
+        for distro in "${DISTROS[@]}"; do
+            bash "$here/test.sh" "$distro" >"$logs/$distro.log" 2>&1 &
+            pids[$!]=$distro
+        done
+        status=0
+        for pid in "${!pids[@]}"; do
+            code=0; wait "$pid" || code=$?
+            [[ $code -eq 0 ]] || status=1
+            log=$logs/${pids[$pid]}.log
+            echo "${pids[$pid]}: exit $code, $(grep -c '^PASS' "$log" || true) PASS, $(grep -c '^FAIL' "$log" || true) FAIL ($log)"
+            grep '^FAIL' "$log" || true
+        done
+        exit "$status"
+        ;;
+    *) [[ " ${DISTROS[*]} " == *" $1 "* ]] || usage; test_distro "$1" ;;
+esac
