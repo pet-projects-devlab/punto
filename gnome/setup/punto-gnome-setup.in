@@ -1,1 +1,63 @@
 #!/usr/bin/gjs -m
+// Sets Punto up in GNOME for the user who runs it, or undoes that.
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import System from 'system';
+
+import {setUp, undo} from 'file://@PUNTO_SETUP_MODULE@';
+
+const USAGE = `Usage: punto-gnome-setup [--undo]
+
+Puts the input sources "Punto English" and "Punto Russian" in the place of the US and Russian
+layouts and turns the GNOME Shell extension of Punto on. Log out and in again afterwards.
+
+  --undo  bring the US and Russian layouts back and turn the extension off
+  --help  show this text`;
+
+// The settings the rules work on: name, schema, key and type.
+const KEYS = [
+    ['sources', 'org.gnome.desktop.input-sources', 'sources', 'a(ss)'],
+    ['enabled', 'org.gnome.shell', 'enabled-extensions', 'as'],
+    ['disabled', 'org.gnome.shell', 'disabled-extensions', 'as'],
+];
+
+function change(rule) {
+    const settings = KEYS.map(([, schemaId]) => new Gio.Settings({schemaId}));
+    const before = Object.fromEntries(KEYS.map(([name, , key], i) => [name, settings[i].get_value(key).deepUnpack()]));
+    const after = rule(before);
+    KEYS.forEach(([name, , key, type], i) => {
+        if (JSON.stringify(after[name]) !== JSON.stringify(before[name]))
+            settings[i].set_value(key, new GLib.Variant(type, after[name]));
+    });
+    Gio.Settings.sync();
+}
+
+function main(options) {
+    const [option] = options;
+    if (options.length > 1 || ![undefined, '--undo', '--help'].includes(option)) {
+        printerr(USAGE);
+        return 2;
+    }
+    if (option === '--help') {
+        print(USAGE);
+        return 0;
+    }
+    if (new Gio.Credentials().get_unix_user() === 0) {
+        printerr('Run punto-gnome-setup as your own user, without sudo.');
+        return 1;
+    }
+    if (option === '--undo') {
+        change(undo);
+        print('The setup of Punto is undone. Log out and in again.');
+        return 0;
+    }
+    change(setUp);
+    print('Punto is set up. Log out and in again to start using it.');
+    if (new Gio.Settings({schemaId: 'org.gnome.shell'}).get_boolean('disable-user-extensions')) {
+        print('GNOME extensions are turned off. Turn them on, or Punto will not switch the layout: ' +
+            'gsettings set org.gnome.shell disable-user-extensions false');
+    }
+    return 0;
+}
+
+System.exit(main(ARGV));
