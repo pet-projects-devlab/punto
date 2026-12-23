@@ -4,8 +4,8 @@
 
 Punto fixes text typed in the wrong keyboard layout on Linux. You type `ghbdtn`, press **Pause**, and the word
 becomes `привет`; the system layout switches too. It works on KDE Plasma with the Fcitx5 input method, on X11
-and Wayland, for the Russian and US layouts. Conversion is manual only: Punto never guesses or switches on its own.
-Support for GNOME with IBus and a GNOME Shell extension, with the same actions and hotkeys, is in development.
+and Wayland, and on GNOME 46 with IBus (Ubuntu 24.04), for the Russian and US layouts. Conversion is manual only:
+Punto never guesses or switches on its own.
 
 ## What it does
 
@@ -19,30 +19,60 @@ Support for GNOME with IBus and a GNOME Shell extension, with the same actions a
 
 - Pressing the same hotkey again restores the original text.
 - Number to words: roubles or dollars (`$`); English words when the English layout is active. The decimal separator follows the system locale.
-- Program exceptions: Punto stays off in the programs you list. Add the current one from the tray menu.
-- The tray icon (blue when on, gray when off) turns Punto on and off and opens the settings.
-- Hotkeys and the exception list are set in the Fcitx5 settings: **Input Method → Configure addons → Punto**.
+- Program exceptions: Punto stays off in the programs you list. Add the current one from the tray menu (KDE) or the panel menu (GNOME).
+- The tray icon on KDE (blue when on, gray when off) or the icon in the GNOME panel turns Punto on and off and opens the settings.
+- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto**, and on
+  GNOME in the window that **Settings** in the menu of the panel icon opens.
 
-LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
+Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
+
+Limits on GNOME: the selection hotkeys are refused with a message in terminals, LibreOffice, xterm and other fields that
+do not report their text; **Pause** works there. Undoing a long selection in Firefox takes about 250 ms per 50 characters.
 
 ## Installation
+
+### KDE Plasma
 
 Download the two packages for your distribution from [Releases](https://github.com/pet-projects-devlab/punto/releases)
 and install them in one command from the folder that holds them:
 
 ```bash
 # Ubuntu / Debian
-sudo apt install ./fcitx5-punto_0.3.2-1_amd64.deb ./punto_0.3.2-1_amd64.deb
+sudo apt install ./fcitx5-punto_0.4.0-1_amd64.deb ./punto_0.4.0-1_amd64.deb
 # Fedora
-sudo dnf install ./fcitx5-punto-0.3.2-1.fc45.x86_64.rpm ./punto-0.3.2-1.fc45.x86_64.rpm
+sudo dnf install ./fcitx5-punto-0.4.0-1.fc45.x86_64.rpm ./punto-0.4.0-1.fc45.x86_64.rpm
 # openSUSE
-sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.3.2-1.x86_64.rpm ./punto-0.3.2-1.x86_64.rpm
+sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.0-1.x86_64.rpm ./punto-0.4.0-1.x86_64.rpm
 # Arch / Manjaro
-sudo pacman -U ./fcitx5-punto-0.3.2-1-x86_64.pkg.tar.zst ./punto-0.3.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ./fcitx5-punto-0.4.0-1-x86_64.pkg.tar.zst ./punto-0.4.0-1-x86_64.pkg.tar.zst
 ```
 
 Then restart Fcitx5 (`fcitx5 -r`) or log out and in. Fcitx5 must have both the US and Russian keyboard layouts
 in one input method group.
+
+### GNOME (Ubuntu 24.04)
+
+Download `punto-gnome` from [Releases](https://github.com/pet-projects-devlab/punto/releases) and run in the folder that
+holds it:
+
+```bash
+sudo apt install ./punto-gnome_0.4.0-1_amd64.deb
+punto-gnome-setup
+```
+
+Then log out and in again at once: until then only the US layout works. `punto-gnome-setup` puts the input sources
+"Punto English" and "Punto Russian" in the place of your US and Russian layouts and turns the GNOME Shell extension on; every
+user runs it once, without `sudo`.
+
+To update, install the new file the same way and log out and in again; the setup is not needed again. To remove Punto, undo the
+setup first, otherwise the Russian layout is missing after the next login:
+
+```bash
+punto-gnome-setup --undo
+sudo apt remove punto-gnome
+```
+
+Then log out and in again.
 
 ## Architecture
 
@@ -53,6 +83,10 @@ in one input method group.
 - `fcitx5/` — the Fcitx5 addon, a thin adapter. It matches the hotkeys, passes the events of Fcitx5 to the
   controller and carries out its requests: replaces the text and switches the layout through Fcitx5.
 - `tray/` — the Qt6 tray program `punto`. It talks to the addon over the Fcitx5 D-Bus interface.
+- `ibus/` — the IBus engine for GNOME, a second thin adapter over the same controller, with the input sources "Punto English"
+  and "Punto Russian".
+- `gnome/` — the GNOME Shell extension, which switches the input source for the engine and has the panel icon and the
+  preferences window, and the command `punto-gnome-setup`.
 
 ## Building from source
 
@@ -65,7 +99,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`tools/package/build.sh <ubuntu|fedora|opensuse|arch|all>` builds the packages in podman containers.
+The GNOME parts are off by default: `-DPUNTO_IBUS=ON` builds the IBus engine (IBus 1.5.29+ development files; `ibus` for the
+tests), `-DPUNTO_GNOME=ON` installs the extension and the setup command (`gjs` for the tests). `-DPUNTO_FCITX5=OFF` leaves the
+Fcitx5 addon out.
+
+`tools/package/build.sh <ubuntu|fedora|opensuse|arch|ubuntu-gnome|all>` builds the packages in podman containers;
+`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages.
 
 ## License
 

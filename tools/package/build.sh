@@ -238,8 +238,8 @@ container_build() {
 
 # ---------------------------------------------------------------------------------------------
 # The functions below run as root in a fresh container of the same image. They print PASS/FAIL lines and
-# count the failures. Scenario names are those of the packaging specification and, for gnome_checks,
-# the gnome-package specification.
+# count the failures. Scenario names are those of the packaging specification; gnome_checks has
+# those of the capability gnome-package.
 # ---------------------------------------------------------------------------------------------
 readonly CHECK_FUNCTIONS=(start_checks count_failure is_installed license_installed installed_files
     libraries_resolve check_version check_removal wait_for tray_session addon_checks tray_checks
