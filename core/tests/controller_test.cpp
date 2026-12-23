@@ -427,3 +427,55 @@ TEST_CASE("Presses that keep the primary selection") {
     }
     CHECK(host.primary_text == "ghbdtn");
 }
+
+TEST_CASE("Long replacement is committed in whole characters") {
+    Host host;
+    host.report_now(selected("1" + std::string(2000, 'f')));
+    host.press_hotkey(Hotkey::ConvertSelection);
+    std::string expected = "1";
+    for (int i = 0; i < 2000; ++i) {
+        expected += "а";
+    }
+    std::string committed;
+    std::size_t commits = 0;
+    for (const auto& line : host.take()) {
+        if (!line.starts_with("commit ")) {
+            continue;
+        }
+        const auto piece = line.substr(std::string_view("commit ").size());
+        CHECK(piece.size() <= 1900);
+        // Valid as the whole is: no piece starts in the middle of a character.
+        CHECK((static_cast<unsigned char>(piece.front()) & 0xC0U) != 0x80U);
+        committed += piece;
+        ++commits;
+    }
+    CHECK(commits == 3);
+    CHECK(committed == expected);
+}
+
+TEST_CASE("Control tap only for Alt without Ctrl") {
+    Host host;
+    host.press_hotkey(Hotkey::InvertCase, {.alt = true});
+    CHECK(host.take() == Lines{"tap control"});
+    host.press_hotkey(Hotkey::InvertCase, {.ctrl = true, .alt = true});
+    host.press_hotkey(Hotkey::InvertCase, {.shift = true});
+    CHECK(host.take().empty());
+    // Before anything else.
+    host.report_now(selected("ghbdtn"));
+    host.press_hotkey(Hotkey::InvertCase, {.alt = true});
+    CHECK(host.take() == Lines{"tap control", "commit GHBDTN"});
+}
+
+TEST_CASE("Repeats of a held hotkey do nothing") {
+    Host host;
+    host.report_now(selected("ghbdtn"));
+    host.press_hotkey(Hotkey::ConvertSelection, {.shift = true});
+    host.report_now(unselected("text"));
+    host.take();
+    CHECK(host.press_hotkey(Hotkey::ConvertSelection, {.shift = true}, true));
+    CHECK(host.press_hotkey(Hotkey::ConvertWord, {}, true));
+    host.controller.release({});
+    host.expire(Timer::Undo);
+    host.expire(Timer::Commit);
+    CHECK(host.take().empty());
+}
