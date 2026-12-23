@@ -63,12 +63,14 @@ bash $script"
         ;;
     again)
         on_vm "$in_session"'
+set -o pipefail
 now() { echo "Fcitx5: $(pgrep -x fcitx5 | xargs) under $(ps -o comm= -p "$(ps -o ppid= -p "$(pgrep -xo fcitx5)" | tr -d " ")")"
 ls -d ~/.config/fcitx5-setup-backup-* 2>/dev/null; }
+under=kwin_wayland; [ "$XDG_SESSION_TYPE" != x11 ] || under=
 before=$(now)
-bash '"$script"' | tail -n 12
+bash '"$script"' | tail -n 12 || { echo "FAIL: Second run in a live session changes nothing, the script failed"; exit 1; }
 after=$(now); echo "$after"
-[ "$before" = "$after" ] && echo "PASS: Second run in a live session changes nothing" && exit 0
+[ "$before" = "$after" ] && [ "$(pgrep -xc fcitx5)" = 1 ] && [[ $after == *"under $under"* ]] && echo "PASS: Second run in a live session changes nothing" && exit 0
 echo "FAIL: Second run in a live session changes nothing, before: $before"; exit 1'
         ;;
     login) login ;;
@@ -106,7 +108,8 @@ echo "session: $XDG_SESSION_TYPE"; [ "$XDG_SESSION_TYPE" = x11 ]'
         on_vm "$in_session"'
 echo "before: $(pgrep -x fcitx5 | xargs)"
 (setsid fcitx5 -r >/tmp/fcitx5-r.log 2>&1 </dev/null &); sleep 6
-for pid in $(pgrep -x fcitx5); do echo "after: $pid, parent: $(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d " ")")"; done'
+for pid in $(pgrep -x fcitx5); do echo "after: $pid, parent: $(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d " ")")"; done
+tail -n 3 /tmp/fcitx5-r.log'
         ;;
     shots)
         mkdir -p "${1:?folder}"
