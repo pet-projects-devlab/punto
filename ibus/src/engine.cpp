@@ -80,6 +80,11 @@ gboolean process_key_event(IBusEngine* engine, guint keyval, guint keycode, guin
     return consumed ? TRUE : FALSE;
 }
 
+// Tells the application with the focus that its text is wanted.
+void ask_for_text(IBusEngine* engine) {
+    ibus_engine_get_surrounding_text(engine, nullptr, nullptr, nullptr);
+}
+
 void focus_in_id(IBusEngine* engine, const gchar* object_path, const gchar* client) {
     guarded([&] {
         if (punto(engine)->host == nullptr) {
@@ -94,6 +99,8 @@ void focus_in_id(IBusEngine* engine, const gchar* object_path, const gchar* clie
         if (punto(engine)->capabilities_known) {
             tell_capabilities(engine);
         }
+        // When the engine was enabled, at the start of a session, perhaps no application had the focus.
+        ask_for_text(engine);
     });
 }
 
@@ -125,8 +132,7 @@ void reset(IBusEngine* engine) {
 
 void enable(IBusEngine* engine) {
     parent_class()->enable(engine);
-    // Tells the application that its text is wanted.
-    ibus_engine_get_surrounding_text(engine, nullptr, nullptr, nullptr);
+    ask_for_text(engine);
 }
 
 void set_surrounding_text(IBusEngine* engine, IBusText* text, guint cursor, guint anchor) {

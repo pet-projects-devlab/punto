@@ -124,13 +124,14 @@ class Writer(App):
         self.run('soffice', '--writer', '--norestore', '--nologo', str(self.file))
         time.sleep(9)
         keyboard.chord('esc')
+        keyboard.type('x ')  # LibreOffice makes the first letter of a sentence a capital one
 
     def text(self):
         keyboard.chord('leftctrl', 's')
         time.sleep(2)
         body = re.search(r'<office:text.*?</office:text>', self.file.read_text(), re.S).group()
         paragraphs = re.findall(r'<text:p.*?(?:/>|</text:p>)', body, re.S)
-        return re.sub(r'<.*?>', '', ''.join(paragraphs).replace('<text:s/>', ' '))
+        return re.sub(r'<.*?>', '', ''.join(paragraphs).replace('<text:s/>', ' '))[2:]
 
 
 class Gtk3(App):
@@ -181,7 +182,7 @@ class Firefox(App):
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.end_headers()
                 self.wfile.write(f'''<!doctype html>{app.field}<script>
-f.focus(); f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.encode())
+f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</script>'''.encode())
 
             def do_POST(self):
                 app.value = self.rfile.read(int(self.headers['Content-Length'])).decode()
@@ -207,7 +208,13 @@ f.focus(); f.oninput = () => fetch('/', {{method: 'POST', body: f.value}})</scri
 
 
 class FirefoxPassword(Firefox):
-    field = '<input id=f type=password autofocus>'
+    field = '<input autofocus><input id=f type=password>'
+
+    def start(self, text):
+        super().start(text)
+        # Firefox does not tell IBus that a field focused while the page loads is one for passwords.
+        keyboard.chord('tab')
+        time.sleep(0.5)
 
 
 def report(name, passed, details=''):
@@ -264,6 +271,7 @@ def field(name, app_class, can_stop):
 def switch_window():
     for stopped in (False, True):
         editor = Editor('ab  cd')
+        keyboard.chord('leftctrl', 'home')
         for _ in range(3):
             keyboard.chord('right')
         other = Terminal()
