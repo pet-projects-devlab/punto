@@ -206,9 +206,11 @@ wait_for() { # seconds, command
 # However the script ends after the installation, Fcitx5 is selected: without it there is no Russian layout.
 finish() {
     local status=$?
-    trap - EXIT HUP INT TERM
+    trap - EXIT
+    trap '' HUP INT TERM PIPE       # a second Ctrl+C must not stop this part
     if [ "$status" -ne 0 ] && [ -n "${ENTRY:-}" ]; then
         select_entry "$ENTRY" || true
+        start_service
         printf '\nError: the script stopped before the end. Fcitx5 is selected as the input method; run the script again.\n' >&2 || true
         [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
     fi
@@ -452,6 +454,7 @@ main() {
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 141' PIPE    # the reader of the output ended
 
     step "Comparing the settings"
     collect_files
@@ -470,7 +473,9 @@ main() {
     extra_setup
 
     step "Starting Fcitx5"
-    kill_fcitx      # a program may have started it over D-Bus in the meantime
+    # A program may have started it over D-Bus in the meantime. When that one ends, it writes its old profile.
+    kill_fcitx
+    write_files
     select_entry "$ENTRY"
     if kwin_runs; then wait_for 10 fcitx_runs || true; fi
     start_service
