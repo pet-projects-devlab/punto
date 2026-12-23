@@ -21,10 +21,13 @@ read -ra remote <<<"${PUNTO_KDE_SSH:?the ssh command that reaches the KDE machin
 on_vm() { "${remote[@]}" "$@"; }
 usage() { sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2; exit 2; }
 
-# Commands started over ssh do not have the environment of the graphical session.
+# Commands started over ssh do not have the environment of the graphical session. systemctl quotes values with special characters, so
+# the variables of the input method come from Plasma itself, as for a program the user starts.
 in_session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 while read -r line; do case $line in WAYLAND_DISPLAY=*|DISPLAY=*|XAUTHORITY=*|XDG_*=*|KDE_*=*|QT_*=*|GTK_*=*|XMODIFIERS=*|LANG=*)
-export "$line";; esac; done < <(systemctl --user show-environment)'
+export "$line";; esac; done < <(systemctl --user show-environment)
+shell=$(pgrep -xo -u "$(id -u)" plasmashell) && while IFS= read -r -d "" line; do case $line in *_IM_MODULE*=*|XMODIFIERS=*|XDG_*=*)
+export "$line";; esac; done <"/proc/$shell/environ"'
 
 # Logs out through Plasma; the login manager logs in again by itself or, when it does not, after a restart.
 login() {
