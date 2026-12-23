@@ -41,6 +41,7 @@ public:
     Lines log;
     std::map<Timer, std::chrono::microseconds> timers;
 
+    FieldId focused = kField;
     Echo echo = Echo::AtOnce;
     bool reset_on_switch = false;
     std::set<FieldId> vanished;
@@ -84,11 +85,11 @@ public:
     std::string decimal_separator() override { return separator; }
 
     // Presses a key; returns whether the controller consumed it.
-    bool press(const KeyPress& key, const FieldId& field = kField) {
-        const bool consumed = controller.press(field, key);
+    bool press(const KeyPress& key) {
+        const bool consumed = controller.press(focused, key);
         if (!consumed) {
             log.push_back("key " + key.input.text);
-            controller.typed(field, key.input);
+            controller.typed(focused, key.input);
         }
         for (const auto& [late_field, text] : std::exchange(late_, {})) {
             controller.committed(late_field, text);
@@ -114,6 +115,19 @@ public:
         return press(KeyPress{KeyInput{0xFF13, held.ctrl, held.alt, held.super, ""}, hotkey, 127, repeat, held});
     }
 
+    // The focused field reports `report`.
+    void report_now(Report report) {
+        held_report = std::move(report);
+        controller.reported(focused);
+    }
+
+    // The focus goes to the other field; the host still holds the report of the previous one.
+    void focus_other() {
+        controller.focus_out(focused);
+        focused = kOther;
+        controller.focus_in(focused);
+    }
+
     // Lets the delay of a timer end, also of one that is not running.
     void expire(Timer timer) {
         timers.erase(timer);
@@ -130,6 +144,16 @@ public:
 private:
     std::vector<std::pair<FieldId, std::string>> late_;
 };
+
+// The report of a field with the ASCII text `text`, all of it selected.
+Report selected(const std::string& text) {
+    return Report{text, text.size(), 0};
+}
+
+// The report of a field with the ASCII text `text` and nothing selected.
+Report unselected(const std::string& text) {
+    return Report{text, text.size(), text.size()};
+}
 
 constexpr Hotkey kHotkeys[] = {Hotkey::ConvertWord, Hotkey::ConvertSelection, Hotkey::InvertCase,
                                Hotkey::Transliterate, Hotkey::NumberToWords};
@@ -247,7 +271,7 @@ TEST_CASE("Nothing is consumed or tracked where Punto is off") {
         host.controller.configure({.enabled = true, .excluded_programs = {"kate"}});
     }
     host.log.clear();
-    host.held_report = Report{"ghbdtn", 6, 0};
+    host.held_report = selected("ghbdtn");
     host.type("ghbdtn");
     host.controller.committed(kField, "ghbdtn");
     CHECK(host.log == Lines{"key g", "key h", "key b", "key d", "key t", "key n"});
@@ -303,4 +327,103 @@ TEST_CASE("New settings finish a conversion and forget the rest") {
     host.press_hotkey(Hotkey::ConvertWord);
     host.expire(Timer::Commit);
     CHECK(host.take() == Lines{"layout us"});
+}
+
+TEST_CASE("Selection hotkey replaces the selection at once") {
+    Host host;
+    host.type("ghbdtn");
+    host.report_now(selected("ghbdtn"));
+    host.take();
+    CHECK(host.press_hotkey(Hotkey::ConvertSelection));
+    CHECK(host.take() == Lines{"commit привет", "layout ru"});
+    CHECK(host.timers.empty());
+    CHECK(host.press_hotkey(Hotkey::ConvertWord));
+    host.expire(Timer::Commit);
+    CHECK(host.take() == Lines{"layout us"});
+}
+
+TEST_CASE("Number is read with the decimal separator of the host") {
+    Host host;
+    host.active_layout = Layout::Ru;
+    host.separator = ",";
+    host.report_now(selected("247,23"));
+    host.press_hotkey(Hotkey::NumberToWords);
+    CHECK(host.take() == Lines{"commit Двести сорок семь рублей 23 копейки"});
+    host.report_now(selected("247.23"));
+    host.press_hotkey(Hotkey::NumberToWords);
+    CHECK(host.take().empty());
+}
+
+TEST_CASE("Selection reported by the previous field is not used") {
+    Host host;
+    host.report_now(selected("ghbdtn"));
+    host.focus_other();
+    host.press_hotkey(Hotkey::ConvertSelection);
+    CHECK(host.take().empty());
+    host.report_now(selected("ghbdtn"));
+    host.press_hotkey(Hotkey::ConvertSelection);
+    CHECK(host.take() == Lines{"commit привет", "layout ru"});
+}
+
+TEST_CASE("Text repeated from the previous field does not hide a terminal") {
+    Host host;
+    host.report_now(unselected("end"));
+    host.focus_other();
+    host.report_now(unselected("end"));
+    host.report_now(unselected(""));
+    host.primary_text = "ghbdtn";
+    host.press_hotkey(Hotkey::ConvertSelection);
+    CHECK(host.take().empty());
+}
+
+TEST_CASE("Different text reported before the focus is used") {
+    Host host;
+    host.report_now(unselected("end"));
+    host.controller.focus_out(kField);
+    host.focused = kOther;
+    host.held_report = selected("ghbdtn");
+    host.controller.focus_in(kOther);
+    host.press_hotkey(Hotkey::ConvertSelection);
+    CHECK(host.take() == Lines{"commit привет", "layout ru"});
+}
+
+TEST_CASE("Events that clear the primary selection") {
+    Host host;
+    host.type("ghbdtn");
+    host.held_report = selected("ghbdtn");
+    host.primary_text = "ghbdtn";
+    SECTION("key press") {
+        host.press_character("a");
+    }
+    SECTION("focus in") {
+        host.controller.focus_in(kField);
+    }
+    SECTION("focus out") {
+        host.controller.focus_out(kField);
+    }
+    SECTION("text of the input method") {
+        host.controller.committed(kField, "gh");
+    }
+    SECTION("converted selection") {
+        host.press_hotkey(Hotkey::ConvertSelection);
+    }
+    SECTION("converted word") {
+        host.press_hotkey(Hotkey::ConvertWord);
+    }
+    CHECK(host.primary_text.empty());
+}
+
+TEST_CASE("Presses that keep the primary selection") {
+    Host host;
+    host.primary_text = "ghbdtn";
+    SECTION("Shift alone") {
+        host.press(KeyPress{KeyInput{0xFFE1, false, false, false, ""}, std::nullopt, 50, false, {}});
+    }
+    SECTION("copying") {
+        host.press(KeyPress{KeyInput{'c', true, false, false, "c"}, std::nullopt, 54, false, {.ctrl = true}});
+    }
+    SECTION("nothing typed") {
+        host.press_hotkey(Hotkey::ConvertWord);
+    }
+    CHECK(host.primary_text == "ghbdtn");
 }
