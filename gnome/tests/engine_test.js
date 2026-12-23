@@ -2,6 +2,7 @@
 import GLib from 'gi://GLib';
 import IBus from 'gi://IBus';
 
+import {ACTIONS, recorded} from '../extension/hotkeys.js';
 import {EngineLink} from '../extension/link.js';
 import {PrimaryReader} from '../extension/primary.js';
 import {equal, sleep, test, until} from './harness.js';
@@ -95,4 +96,22 @@ test('Real engine and extension work together', async () => {
     equal(await until(() => requests.length === 3, 1000), true, 'switch after the selection');
     reader.destroy();
     link.destroy();
+});
+
+test('IBus reads every stored name', () => {
+    const lists = Object.fromEntries(ACTIONS.map(action => [action, []]));
+    const names = key => recorded('convert-selection', key, {ctrl: true}, lists).entries
+        .map(entry => entry.replace(/<.*>/, ''));
+    const letters = 'abcdefghijklmnopqrstuvwxyz'.split('');
+    const functionKeys = Array.from({length: 35}, (_, index) => `F${index + 1}`);
+    for (const key of ['Pause', 'Break', 'Scroll_Lock', 'Insert', ...functionKeys, ...letters]) {
+        const stored = names(key);
+        equal(stored.length > 0, true, `${key} is stored`);
+        for (const name of stored)
+            equal([0, IBus.KEY_VoidSymbol].includes(IBus.keyval_from_name(name)), false, `${name} is unknown`);
+    }
+    const typed = index => letters.map(key => IBus.keyval_to_unicode(IBus.keyval_from_name(names(key)[index]))).join('');
+    equal(typed(0), letters.join(''), 'Latin letters');
+    equal(typed(1), 'фисвуапршолдьтщзйкыегмцчня', 'small Russian letters');
+    equal(typed(2), 'ФИСВУАПРШОЛДЬТЩЗЙКЫЕГМЦЧНЯ', 'capital Russian letters');
 });
