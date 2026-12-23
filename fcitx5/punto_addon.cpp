@@ -218,7 +218,7 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     lastKeyText_.clear();
     if (heldCode_ != 0 && event.rawKey().code() == heldCode_ &&
         event.rawKey().states().test(fcitx::KeyState::Repeat)) {
-        event.filterAndAccept();  // a held selection hotkey acts once
+        consume(event);  // a held selection hotkey acts once
         return;
     }
     heldCode_ = 0;
@@ -229,13 +229,13 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
         cancelUndo();
     }
     if (event.key().checkKeyList(*config_.convertKeys)) {
-        event.filterAndAccept();
+        consume(event);
         selection_.end_undo();
         convert(event.inputContext());
         return;
     }
     if (action) {
-        event.filterAndAccept();
+        consume(event);
         heldCode_ = event.rawKey().code();
         if (!waitingUndo_) {
             const auto states = event.rawKey().states();
@@ -251,6 +251,18 @@ void PuntoAddon::onKeyBeforeInputMethod(fcitx::KeyEvent& event) {
     if (outdates_primary(input)) {
         clearPrimary();
     }
+}
+
+void PuntoAddon::consume(fcitx::KeyEvent& event) {
+    event.filterAndAccept();
+    // Fcitx5 runs a hotkey made of modifiers only (e.g. AltTriggerKeys=Shift_L) when they are released and
+    // no other key event reached its handler since their press. The consumed press never gets there, so an
+    // event without a meaning does: a release, which input methods ignore, accepted from the start, so that
+    // it is not forwarded to the application. It has the modifiers of the hotkey: they are still held.
+    fcitx::KeyEvent other(event.inputContext(), fcitx::Key(FcitxKey_VoidSymbol, event.origKey().states()), true,
+                          event.time());
+    other.accept();
+    instance_->postEvent(other);
 }
 
 void PuntoAddon::onKeyAfterInputMethod(fcitx::KeyEvent& event) {

@@ -140,8 +140,13 @@ public:
         return consumed;
     }
 
-    // Presses the modifier key `modifier` and keeps it held; not recorded in `events`.
-    void hold(fcitx::KeySym modifier) { send(key_with_code(modifier), false); }
+    // Presses the modifier key `modifier` while `others` are held and keeps it held; not recorded in `events`.
+    void hold(fcitx::KeySym modifier, fcitx::KeyStates others = fcitx::KeyStates()) {
+        send(fcitx::Key(modifier, others, key_with_code(modifier).code()), false);
+    }
+
+    // Releases `key`; not recorded in `events`.
+    void releaseKey(const fcitx::Key& key) { send(key, true); }
 
     // Releases the modifier key `modifier` while `others` stay held; as in a real session, its own state is
     // still set.
@@ -1167,6 +1172,34 @@ TEST_CASE("Undo waits for the modifier release") {
     CHECK(im == "keyboard-us");
 }
 
+TEST_CASE("Undo with Shift released first") {
+    std::vector<std::string> events;
+    std::string converted;
+    std::string restored;
+    const auto shiftPauseShiftUpFirst = [](Field& field) {
+        field.hold(FcitxKey_Shift_L);
+        field.pressOnly(with_modifier(FcitxKey_Shift_L, FcitxKey_Pause));
+        field.release(FcitxKey_Shift_L);
+        field.releaseKey(kPause);
+    };
+    run({[&](fcitx::Instance&, Field& field) {
+             field.reportSelected("ghbdtn");
+             shiftPauseShiftUpFirst(field);
+             converted = field.im();
+             field.reportNothingSelected();
+             field.events.clear();
+             shiftPauseShiftUpFirst(field);
+         },
+         [](fcitx::Instance&, Field&) {},
+         [&](fcitx::Instance&, Field& field) {
+             events = field.events;
+             restored = field.im();
+         }});
+    CHECK(converted == "keyboard-ru");
+    CHECK(events == backspaces_then(6, "ghbdtn"));
+    CHECK(restored == "keyboard-us");
+}
+
 TEST_CASE("Undo without modifiers starts at once") {
     std::vector<std::string> atOnce;
     std::vector<std::string> events;
@@ -1490,6 +1523,38 @@ TEST_CASE("Holding the number hotkey acts once") {
          [&](fcitx::Instance&, Field& field) { events = field.events; }});
     CHECK(consumed == std::vector<bool>(3, true));
     CHECK(events == std::vector<std::string>{"commit Two hundred forty-seven"});
+}
+
+TEST_CASE("Modifiers released first do not switch the layout") {
+    std::vector<std::string> events;
+    std::string afterHotkey;
+    std::string afterTap;
+    run({[&](fcitx::Instance& instance, Field& field) {
+             fcitx::RawConfig config;
+             config.setValueByPath("Hotkey/EnumerateForwardKeys/0", "Control+Shift_L");
+             instance.globalConfig().load(config, true);
+             const auto hold = [&] {
+                 field.hold(FcitxKey_Control_L);
+                 field.hold(FcitxKey_Shift_L, fcitx::KeyState::Ctrl);
+             };
+             const auto release = [&] {
+                 field.release(FcitxKey_Shift_L, fcitx::KeyState::Ctrl);
+                 field.release(FcitxKey_Control_L);
+             };
+             field.reportSelected("247");
+             hold();
+             field.pressOnly(fcitx::Key(FcitxKey_Pause, fcitx::KeyState::Ctrl_Shift, kPause.code()));
+             release();
+             field.releaseKey(kPause);
+             events = field.events;
+             afterHotkey = field.im();
+             hold();
+             release();
+             afterTap = field.im();
+         }});
+    CHECK(events == std::vector<std::string>{"commit Two hundred forty-seven"});
+    CHECK(afterHotkey == "keyboard-us");
+    CHECK(afterTap == "keyboard-ru");
 }
 
 TEST_CASE("Number hotkey again restores the number") {

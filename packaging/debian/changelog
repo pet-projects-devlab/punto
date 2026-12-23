@@ -1,3 +1,9 @@
+fcitx5-punto (0.3.2-1) noble; urgency=medium
+
+  * Fix a layout switch when the modifier is released before Pause.
+
+ -- Pet Projects <pet.projects@devlab.by>  Wed, 23 Dec 2026 10:00:00 +0000
+
 fcitx5-punto (0.3.1-1) noble; urgency=medium
 
   * Add the Russian translation of the Fcitx5 settings page.

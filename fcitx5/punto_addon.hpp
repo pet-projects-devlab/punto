@@ -94,6 +94,8 @@ private:
     bool worksIn(const fcitx::InputContext* ic) const;
     void onKeyBeforeInputMethod(fcitx::KeyEvent& event);
     void onKeyAfterInputMethod(fcitx::KeyEvent& event);
+    // Consumes the press of a hotkey, so that neither the application nor the input method gets it.
+    void consume(fcitx::KeyEvent& event);
     void convert(fcitx::InputContext* ic);
     void onCommit(const fcitx::InputContext* ic, const std::string& text);
     void onFocusIn(const fcitx::InputContext* ic);
