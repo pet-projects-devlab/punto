@@ -350,12 +350,12 @@ TEST_CASE("Disabled adapter passes every key") {
     Fixture f;
     f.focus();
     f.type("ghbdtn");
-    f.adapter.set_enabled(false);
+    f.adapter.configure({}, {.enabled = false, .excluded_programs = {}});
     CHECK(f.type("ghbdtn"));
     CHECK(f.tap(kPause));
     f.turn();
     CHECK(f.finish().empty());
-    f.adapter.set_enabled(true);
+    f.adapter.configure({}, {});
     f.hotkey();
     CHECK(f.finish().empty());
     f.type("ghbdtn");

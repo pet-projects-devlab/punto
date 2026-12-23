@@ -7,7 +7,7 @@ add_library(punto_ibus_lib STATIC src/adapter.cpp src/hotkeys.cpp src/output_que
 target_include_directories(punto_ibus_lib PUBLIC src)
 target_link_libraries(punto_ibus_lib PUBLIC punto::core PRIVATE punto_warnings)
 
-add_executable(punto_ibus_engine src/engine.cpp src/link.cpp src/main.cpp)
+add_executable(punto_ibus_engine src/engine.cpp src/link.cpp src/main.cpp src/settings.cpp)
 target_link_libraries(punto_ibus_engine PRIVATE punto_ibus_lib punto_warnings PkgConfig::IBUS)
 set_target_properties(punto_ibus_engine PROPERTIES OUTPUT_NAME ibus-engine-punto)
 

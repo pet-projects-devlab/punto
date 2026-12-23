@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hotkeys.hpp"
 #include "output_queue.hpp"
 
 #include <punto/controller.hpp>
@@ -33,6 +34,8 @@ public:
     virtual void stop_switch_limit() = 0;
     // Asks the Shell extension to make the engine of `layout` active; false when none is attached.
     virtual bool switch_engine(Layout layout) = 0;
+    // The one numbers are read with.
+    virtual std::string decimal_separator() = 0;
 };
 
 // Connects the controller with the events of the two IBus engines: decides what a field is, keeps the facts
@@ -57,7 +60,8 @@ public:
     void wait_expired();
     void switch_expired();
 
-    void set_enabled(bool enabled);
+    // Every change ends what is going on.
+    void configure(Hotkeys hotkeys, Settings settings);
 
     // Client of the field focused last; empty when IBus did not tell it.
     [[nodiscard]] const std::string& client() const { return info_.client; }
@@ -99,6 +103,7 @@ private:
     Host& host_;
     OutputQueue queue_;
     Controller controller_;
+    Hotkeys hotkeys_;
 
     // The focused field; all Wayland applications share one context, so every focus-in counts as a new one.
     std::optional<FieldId> field_;
@@ -120,7 +125,7 @@ private:
 
     std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue
     bool text_follows_ = false;     // the timer of the text runs
-    bool hotkey_consumed_ = false;  // the release of the hotkey is to be consumed as well
+    std::vector<std::uint32_t> consumed_;  // codes of the pressed hotkeys: their releases are consumed as well
     std::optional<std::chrono::steady_clock::time_point> backspace_passed_;
 
     std::string program_;

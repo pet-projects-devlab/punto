@@ -10,7 +10,6 @@ namespace {
 using namespace std::chrono_literals;
 
 constexpr std::uint32_t kBackSpace = 0xFF08;
-constexpr std::uint32_t kPause = 0xFF13;
 constexpr std::uint32_t kControlL = 0xFFE3;
 constexpr std::uint32_t kControlLCode = 29;
 // GNOME Shell speaks for all Wayland applications; every other client is an application by itself.
@@ -38,20 +37,15 @@ bool Adapter::key(Layout engine, const RawKey& key) {
 }
 
 bool Adapter::pressed(const RawKey& key) {
-    if (key.keyval == kPause) {
-        hotkey_consumed_ = false;
-    }
+    std::erase(consumed_, key.keycode);
     if (!field_ || purpose_ == Purpose::Password) {
         return queue_.hold(key);
     }
     const auto held = modifiers(key.state);
     const KeyInput input{key.keyval, held.ctrl, held.alt, held.super, key.text};
-    KeyPress press{input, std::nullopt, static_cast<int>(key.keycode), false, held};
-    if (key.keyval == kPause && !held.shift && !held.ctrl && !held.alt && !held.super) {
-        press.hotkey = Hotkey::ConvertWord;
-    }
+    const KeyPress press{input, hotkeys_.match(key.keyval, held), static_cast<int>(key.keycode), false, held};
     if (controller_.press(*field_, press)) {
-        hotkey_consumed_ = key.keyval == kPause;
+        consumed_.push_back(key.keycode);
         queue_.key_pressed();
         return true;
     }
@@ -69,7 +63,7 @@ bool Adapter::pressed(const RawKey& key) {
 }
 
 bool Adapter::released(const RawKey& key) {
-    if (key.keyval == kPause && std::exchange(hotkey_consumed_, false)) {
+    if (std::erase(consumed_, key.keycode) > 0) {
         return true;
     }
     return queue_.hold(key);
@@ -229,8 +223,9 @@ void Adapter::end_switch() {
     request_switch();
 }
 
-void Adapter::set_enabled(bool enabled) {
-    controller_.configure(Settings{.enabled = enabled, .excluded_programs = {}});
+void Adapter::configure(Hotkeys hotkeys, Settings settings) {
+    hotkeys_ = std::move(hotkeys);
+    controller_.configure(std::move(settings));
     request_switch();
 }
 
@@ -316,7 +311,7 @@ std::optional<Layout> Adapter::layout(const FieldId&) {
 }
 
 std::string Adapter::decimal_separator() {
-    return ".";
+    return host_.decimal_separator();
 }
 
 }  // namespace punto::ibus

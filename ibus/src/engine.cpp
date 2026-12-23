@@ -1,5 +1,7 @@
 #include "engine.hpp"
 
+#include "settings.hpp"
+
 #include <optional>
 #include <utility>
 
@@ -299,6 +301,10 @@ void IBusHost::send_key(const RawKey& key) {
     if (focused_ != nullptr) {
         ibus_engine_forward_key_event(focused_, key.keyval, key.keycode, key.state);
     }
+}
+
+std::string IBusHost::decimal_separator() {
+    return ibus::decimal_separator();
 }
 
 void IBusHost::start_switch_limit() {

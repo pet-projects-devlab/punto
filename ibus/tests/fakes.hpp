@@ -23,6 +23,7 @@ public:
     std::map<Timer, std::chrono::microseconds> timers;
     bool switch_limit = false;
     bool attached = false;
+    std::string separator = ".";
 
     void commit(const std::string& text) override { log.push_back("commit " + text); }
     void backspaces(std::size_t count) override { log.push_back("backspace " + std::to_string(count)); }
@@ -43,6 +44,7 @@ public:
         }
         return attached;
     }
+    std::string decimal_separator() override { return separator; }
 
     // The output since the last call.
     Lines take() { return std::exchange(log, {}); }
