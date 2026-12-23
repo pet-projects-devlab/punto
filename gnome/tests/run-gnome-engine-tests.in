@@ -1,0 +1,6 @@
+#!/bin/sh
+# Runs the tests of the extension with the real engine: run-ibus-tests prepares everything and starts this file again.
+if [ "$PUNTO_TEST_PROGRAM" = "" ]; then
+    PUNTO_TEST_PROGRAM=$0 exec "@PROJECT_BINARY_DIR@/ibus/tests/run-ibus-tests" "$@"
+fi
+exec "@GJS@" -m "@CMAKE_CURRENT_SOURCE_DIR@/main.js" engine_test.js -- "$@"

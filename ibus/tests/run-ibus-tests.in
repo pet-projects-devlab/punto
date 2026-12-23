@@ -1,5 +1,6 @@
 #!/bin/sh
 # Runs the daemon tests with the given Catch2 arguments: a private session bus, ibus-daemon and home folder.
+# PUNTO_TEST_PROGRAM names another test program to run instead.
 if [ "$PUNTO_IBUS_TEST_HOME" = "" ]; then
     PUNTO_IBUS_TEST_HOME=$(mktemp -d) || exit 1
     export PUNTO_IBUS_TEST_HOME
@@ -29,7 +30,7 @@ while [ ! -S "$home/ibus" ] && [ $waited -lt 100 ]; do
     sleep 0.05
     waited=$((waited + 1))
 done
-"@PUNTO_IBUS_TESTS@" "$@"
+"${PUNTO_TEST_PROGRAM:-@PUNTO_IBUS_TESTS@}" "$@"
 result=$?
 [ $result -eq 0 ] || cat "$home/daemon.log" >&2
 kill $daemon

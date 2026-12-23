@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the tests of the extension that need no IBus, on a private session bus.
+unset DISPLAY WAYLAND_DISPLAY
+exec dbus-run-session -- "@GJS@" -m "@CMAKE_CURRENT_SOURCE_DIR@/main.js" pure_test.js link_test.js -- "$@"

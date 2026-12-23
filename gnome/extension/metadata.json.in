@@ -1,0 +1,8 @@
+{
+  "uuid": "@PUNTO_EXTENSION@",
+  "name": "Punto",
+  "description": "Switches the keyboard layout when Punto converts a word typed in the wrong layout",
+  "shell-version": ["46"],
+  "version-name": "@PROJECT_VERSION@",
+  "url": "https://devlab.by/punto"
+}
