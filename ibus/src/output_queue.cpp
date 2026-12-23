@@ -9,11 +9,25 @@ namespace {
 
 using namespace std::chrono_literals;
 
-// How long the text waits at least for a field that reports its text to confirm the erasing. LibreOffice Writer never
+// How long the queue waits for a field that reports its text to confirm the erasing. LibreOffice Writer never
 // does; a shorter limit breaks words in applications that are busy for longer.
 constexpr std::chrono::milliseconds kConfirmLimit = 250ms;
+// BackSpaces sent at once. Mutter closes the connection of a Wayland application, which ends it, when too many
+// keys wait there: about 400 are enough for a text editor that is not busy with anything else.
+constexpr std::size_t kPortion = 50;
 // How long a text is kept for the return of its field.
 constexpr std::chrono::seconds kKeepTime = 60s;
+
+// Byte offset of the character at `position`.
+std::size_t offset(const std::string& text, std::size_t position) {
+    std::size_t at = 0;
+    for (; at < text.size(); ++at) {
+        if ((static_cast<unsigned char>(text[at]) & 0xC0U) != 0x80U && position-- == 0) {
+            break;
+        }
+    }
+    return at;
+}
 
 // `report` without the `count` characters left of the cursor; nothing when it cannot be the text from before
 // the erasing.
@@ -21,20 +35,10 @@ std::optional<Report> without_erased(const Report& report, std::size_t count) {
     if (report.cursor != report.anchor || report.cursor < count) {
         return std::nullopt;
     }
-    // Byte offset of the character at `position`.
-    const auto offset = [&text = report.text](std::size_t position) {
-        std::size_t at = 0;
-        for (; at < text.size(); ++at) {
-            if ((static_cast<unsigned char>(text[at]) & 0xC0U) != 0x80U && position-- == 0) {
-                break;
-            }
-        }
-        return at;
-    };
     Report rest = report;
     rest.cursor = rest.anchor = report.cursor - count;
-    const auto begin = offset(rest.cursor);
-    rest.text.erase(begin, offset(report.cursor) - begin);
+    const auto begin = offset(rest.text, rest.cursor);
+    rest.text.erase(begin, offset(report.text, report.cursor) - begin);
     return rest;
 }
 
@@ -84,14 +88,19 @@ void OutputQueue::keep_text() {
     // Typing raises the cursor and erasing lowers it: the report with the largest cursor is the whole text.
     const Report* whole = nullptr;
     for (const auto& report : reports_) {
-        if (without_erased(report, started.erasing.count) && (whole == nullptr || report.cursor >= whole->cursor)) {
+        if (without_erased(report, erased_) && (whole == nullptr || report.cursor >= whole->cursor)) {
             whole = &report;
         }
     }
     if (whole == nullptr) {
         return;
     }
-    Kept kept{started.text, *without_erased(*whole, started.erasing.count), sink_.now()};
+    Kept kept{started.text, *without_erased(*whole, erased_), sink_.now()};
+    if (erased_ < started.erasing.count) {
+        // The rest stays in the field, so what is erased already comes back instead.
+        const auto begin = offset(whole->text, whole->cursor - erased_);
+        kept.text = whole->text.substr(begin, offset(whole->text, whole->cursor) - begin);
+    }
     if (kept.expected.text.empty()) {
         return;  // any empty field would match
     }
@@ -165,9 +174,8 @@ void OutputQueue::reported(const Report& report) {
         sink_.commit(std::exchange(kept_, std::nullopt)->text);
     }
     if (waiting_) {
-        const auto count = std::get<Replacement>(entries_.front()).erasing.count;
         if (std::ranges::any_of(reports_, [&](const Report& earlier) {
-                return earlier.cursor == report.cursor + count && without_erased(earlier, count) == report;
+                return earlier.cursor == report.cursor + erased_ && without_erased(earlier, erased_) == report;
             })) {
             wait_expired();
         }
@@ -178,15 +186,19 @@ void OutputQueue::reported(const Report& report) {
     reports_.push_back(report);
     if (!report.text.empty() && !std::exchange(reports_text_, true) && waiting_) {
         const auto passed = std::chrono::duration_cast<std::chrono::milliseconds>(sink_.now() - erased_at_);
-        const auto limit = confirm_limit(std::get<Replacement>(entries_.front()).erasing);
-        sink_.start_wait(std::max(limit - passed, 0ms));
+        sink_.start_wait(std::max(kConfirmLimit - passed, 0ms));
     }
 }
 
 void OutputQueue::wait_expired() {
-    if (!std::exchange(waiting_, false)) {
+    if (!waiting_) {
         return;
     }
+    if (erased_ < std::get<Replacement>(entries_.front()).erasing.count) {
+        send_portion();
+        return;
+    }
+    waiting_ = false;
     sink_.stop_wait();
     const auto text = std::move(std::get<Replacement>(entries_.front()).text);
     entries_.pop_front();
@@ -200,8 +212,13 @@ void OutputQueue::pause(bool on) {
     send();
 }
 
-std::chrono::milliseconds OutputQueue::confirm_limit(const Erasing& erasing) {
-    return std::max(kConfirmLimit, erasing.delay);
+void OutputQueue::send_portion() {
+    const auto& erasing = std::get<Replacement>(entries_.front()).erasing;
+    const auto count = std::min(erasing.count - erased_, kPortion);
+    erased_ += count;
+    last_output_ = erased_at_ = sink_.now();
+    sink_.start_wait(reports_text_ ? kConfirmLimit : erasing.delay);
+    sink_.backspaces(count);
 }
 
 bool OutputQueue::idle() const {
@@ -231,9 +248,8 @@ void OutputQueue::send() {
                     break;
                 case EraseWay::BackSpaces:
                     waiting_ = true;
-                    erased_at_ = sink_.now();
-                    sink_.start_wait(reports_text_ ? confirm_limit(erasing) : erasing.delay);
-                    sink_.backspaces(erasing.count);
+                    erased_ = 0;
+                    send_portion();
                     return;
             }
         } else if (const auto* key = std::get_if<RawKey>(&entries_.front())) {

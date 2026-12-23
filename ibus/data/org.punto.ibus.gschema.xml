@@ -9,7 +9,7 @@
     <key name="convert-word" type="as">
       <default>['Pause']</default>
       <summary>Hotkeys that convert the last word</summary>
-      <description>Accelerators such as &lt;Control&gt;&lt;Shift&gt;Pause. An entry that cannot be read, or whose key types a text without Ctrl, Alt or Super, is ignored. A hotkey of several actions belongs to the last word first, then to the first action in the order of these keys.</description>
+      <description>Accelerators such as &lt;Shift&gt;Pause. An entry with Ctrl, Alt or Super is ignored for this action, because the word is erased while the hotkey may still be held. For every action, an entry that cannot be read, or whose key types a text without Ctrl, Alt or Super, is ignored. A hotkey of several actions belongs to the last word first, then to the first action in the order of these keys.</description>
     </key>
     <key name="convert-selection" type="as">
       <default>['&lt;Shift&gt;Pause']</default>

@@ -50,7 +50,7 @@ class OutputSink {
 public:
     virtual ~OutputSink() = default;
     virtual void commit(const std::string& text) = 0;
-    // Presses and releases BackSpace `count` times.
+    // Presses and releases BackSpace `count` times, never more than a portion of the queue.
     virtual void backspaces(std::size_t count) = 0;
     // Asks the application to delete the characters. Never called for the client gnome-shell: more characters
     // than its copy of the text holds abort GNOME Shell and end the session.
@@ -73,7 +73,8 @@ public:
     // The way of the replacements not started yet.
     void set_way(EraseWay way);
     // To be called before the controller hears of the focus loss: a text it then still commits is dropped,
-    // because its erasing never started. The text of a started replacement is kept for the return of the field.
+    // because its erasing never started. The text of a started replacement is kept for the return of the field,
+    // or the erased one when the erasing was not sent completely.
     void focus_out();
     // Sent together with the next text, which waits for `delay` where the field reports no text.
     void erase(std::size_t count, std::chrono::milliseconds delay);
@@ -110,8 +111,8 @@ private:
         std::chrono::steady_clock::time_point since;
     };
 
-    // How long a field that reports its text may take to confirm the erasing.
-    static std::chrono::milliseconds confirm_limit(const Erasing& erasing);
+    // Sends the next BackSpaces of the first entry.
+    void send_portion();
     // Keeps the text of the first entry, a started replacement.
     void keep_text();
     // Sends the entries in their order, up to a replacement that has to wait.
@@ -124,8 +125,9 @@ private:
     // An erasing whose text is not known yet.
     std::optional<Erasing> erasing_;
     std::deque<Entry> entries_;
-    // The BackSpaces of the first entry are sent, its text is not.
+    // BackSpaces of the first entry are sent, its text is not.
     bool waiting_ = false;
+    std::size_t erased_ = 0;  // how many of them
     std::chrono::steady_clock::time_point erased_at_;
     std::optional<std::chrono::steady_clock::time_point> last_output_;
     // The field sent a report that is not empty since it got the focus.

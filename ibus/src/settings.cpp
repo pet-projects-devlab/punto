@@ -16,6 +16,7 @@ namespace punto::ibus {
 namespace {
 
 constexpr const char* kSchema = "org.punto.ibus";
+constexpr auto kWord = static_cast<std::size_t>(Hotkey::ConvertWord);
 // In the order of `Hotkey`.
 constexpr const char* kHotkeyKeys[] = {"convert-word", "convert-selection", "invert-case", "transliterate",
                                        "number-to-words"};
@@ -59,13 +60,20 @@ std::uint32_t keyval_of(const std::string& name) {
     return keyval == IBUS_KEY_VoidSymbol ? 0 : keyval;
 }
 
+// The word is erased while its hotkey may still be held, and a BackSpace with one of these modifiers does more
+// than erase a character.
+bool erases_safely(const Accelerator& hotkey) {
+    return !hotkey.held.ctrl && !hotkey.held.alt && !hotkey.held.super;
+}
+
 Hotkeys read_hotkeys(GSettings* settings) {
     Hotkeys hotkeys;
     for (std::size_t action = 0; action < hotkeys.of.size(); ++action) {
         if (const auto entries = read_list(settings, kHotkeyKeys[action])) {
             hotkeys.of[action].clear();
             for (const auto& entry : *entries) {
-                if (const auto accelerator = parse_accelerator(entry, keyval_of)) {
+                const auto accelerator = parse_accelerator(entry, keyval_of);
+                if (accelerator && (action != kWord || erases_safely(*accelerator))) {
                     hotkeys.of[action].push_back(*accelerator);
                 }
             }
