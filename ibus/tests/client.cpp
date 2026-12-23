@@ -227,8 +227,8 @@ Caller::Caller()
                                             G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION),
           nullptr, nullptr, nullptr)) {
     REQUIRE(connection_ != nullptr);
-    g_dbus_connection_signal_subscribe(connection_, nullptr, "org.punto.IBus1", "SwitchEngine", "/org/punto/IBus",
-                                       nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_switch, this, nullptr);
+    g_dbus_connection_signal_subscribe(connection_, nullptr, "org.punto.IBus1", nullptr, "/org/punto/IBus",
+                                       nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_signal, this, nullptr);
 }
 
 void Caller::leave() {
@@ -250,11 +250,24 @@ GPid Caller::engine_process() {
     return static_cast<GPid>(process);
 }
 
-void Caller::on_switch(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* arguments,
-                       gpointer data) {
-    const gchar* engine = nullptr;
-    g_variant_get(arguments, "(&s)", &engine);
-    static_cast<Caller*>(data)->switches.emplace_back(engine);
+std::string Caller::answer(std::uint32_t request, const std::string& selection) {
+    return call(kName, "/org/punto/IBus", "org.punto.IBus1", "SetPrimarySelection",
+                g_variant_new("(uxbs)", request, g_get_monotonic_time(), FALSE, selection.c_str()), nullptr);
+}
+
+void Caller::on_signal(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* signal,
+                       GVariant* arguments, gpointer data) {
+    auto* self = static_cast<Caller*>(data);
+    const std::string name = signal;
+    if (name == "ReadPrimarySelection") {
+        guint32 request = 0;
+        g_variant_get(arguments, "(u)", &request);
+        self->reads.push_back(request);
+        return;
+    }
+    const gchar* text = nullptr;
+    g_variant_get(arguments, "(&s)", &text);
+    (name == "SwitchEngine" ? self->switches : self->refusals).emplace_back(text);
 }
 
 std::string Caller::call(const char* name, const char* path, const char* interface, const char* method,

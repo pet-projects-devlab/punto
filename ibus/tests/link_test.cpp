@@ -36,7 +36,7 @@ TEST_CASE("Only the attached caller is served") {
     CHECK(first.call("SetProgram", "gedit").empty());
     CHECK(second.call("Attach").empty());
     CHECK(first.call("SetProgram", "gedit") == kNotAttached);
-    CHECK(first.call("SetPrimarySelection", "text") == kNotAttached);
+    CHECK(first.answer(1, "text") == kNotAttached);
     CHECK(second.call("SetProgram", "firefox").empty());
 
     CHECK(converts(client));
@@ -50,6 +50,11 @@ TEST_CASE("Only the attached caller is served") {
 }
 
 TEST_CASE("Facts end with the extension") {
+    GSettings* settings = g_settings_new("org.punto.ibus");
+    const char* excluded[] = {"gedit", nullptr};
+    g_settings_set_strv(settings, "excluded-programs", excluded);
+    g_settings_sync();
+    run_for(300ms);  // the program watches the file of the settings
     Client client(kShell);
     client.focus_in();
     REQUIRE(activate("punto-us"));
@@ -57,7 +62,8 @@ TEST_CASE("Facts end with the extension") {
     Caller extension;
     CHECK(extension.call("Attach").empty());
     CHECK(extension.call("SetProgram", "gedit").empty());
-    CHECK(extension.call("SetPrimarySelection", "text").empty());
+    CHECK(client.type("ghbdtn "));
+    CHECK(client.tap(IBUS_KEY_Pause));
     extension.leave();
     run_for(50ms);
 
@@ -66,7 +72,38 @@ TEST_CASE("Facts end with the extension") {
     CHECK(watcher.switches.empty());
     // No switch is waited for: the next conversion starts at once.
     CHECK(client.hotkey());
-    CHECK(run_until([&] { return client.text == "ghbdtn"; }, 300ms));
+    CHECK(run_until([&] { return client.text == "ghbdtn ghbdtn"; }, 300ms));
+    g_settings_reset(settings, "excluded-programs");
+    g_settings_sync();
+    g_object_unref(settings);
+}
+
+TEST_CASE("Selection is asked for over the bus") {
+    Client client(kShell);
+    client.focus_in();
+    REQUIRE(activate("punto-us"));
+    Caller watcher;
+    Caller extension;
+    CHECK(extension.call("Attach").empty());
+    CHECK(extension.call("SetProgram", "gedit").empty());
+    client.type("ab ghbdtn");
+    CHECK_FALSE(client.tap(IBUS_KEY_Pause, IBUS_SHIFT_MASK));
+    CHECK(run_until([&] { return !extension.reads.empty(); }));
+    CHECK(client.commits().empty());
+    REQUIRE(extension.reads.size() == 1);
+    CHECK(extension.answer(extension.reads[0], "ghbdtn").empty());
+    CHECK(run_until([&] { return !extension.switches.empty(); }));
+    CHECK(client.commits() == std::vector<std::string>{"привет"});
+    CHECK(extension.switches == std::vector<std::string>{"punto-ru"});
+    REQUIRE(activate("punto-ru"));
+
+    client.purpose(IBUS_INPUT_PURPOSE_TERMINAL);
+    CHECK_FALSE(client.tap(IBUS_KEY_Pause, IBUS_SHIFT_MASK));
+    CHECK(run_until([&] { return !extension.refusals.empty(); }));
+    CHECK(extension.refusals == std::vector<std::string>{"program"});
+    CHECK(extension.reads.size() == 1);
+    CHECK(watcher.reads.empty());
+    CHECK(watcher.refusals.empty());
 }
 
 TEST_CASE("Setting switches the engine off and on") {

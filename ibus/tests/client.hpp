@@ -89,13 +89,18 @@ public:
     void leave();
     // Name of the error of the call, empty when it succeeded.
     std::string call(const char* method, const char* argument = nullptr);
+    // Answers a request for the primary selection, which changed just now.
+    std::string answer(std::uint32_t request, const std::string& selection);
     // Process of the engine program; 0 while it does not have its name.
     GPid engine_process();
 
+    // What the engine asked for, one list for each signal.
     std::vector<std::string> switches;
+    std::vector<std::uint32_t> reads;
+    std::vector<std::string> refusals;
 
 private:
-    static void on_switch(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*,
+    static void on_signal(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar* signal,
                           GVariant* arguments, gpointer data);
     std::string call(const char* name, const char* path, const char* interface, const char* method,
                      GVariant* arguments, guint32* result);
