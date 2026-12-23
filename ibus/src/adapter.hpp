@@ -83,6 +83,10 @@ private:
     [[nodiscard]] bool pressed(const RawKey& key);
     [[nodiscard]] bool released(const RawKey& key);
     [[nodiscard]] EraseWay way() const;
+    // Asks for the wanted engine as soon as all output is sent.
+    void request_switch();
+    // The events held back during the own switch count now.
+    void end_switch();
 
     Host& host_;
     OutputQueue queue_;
@@ -101,8 +105,13 @@ private:
     // The layout of the latest switch the controller asked for. It counts as the active one until the next
     // typed character, also when nobody carries the switch out: the hotkey pressed again then converts back.
     std::optional<Layout> requested_;
+    std::optional<Layout> wanted_;     // the switch to ask the extension for
+    std::optional<Layout> switching_;  // the engine asked for, until it has the focus
+    enum class HeldBack { Reset, FocusOut };
+    std::vector<HeldBack> held_back_;  // since then
 
     std::size_t erasing_ = 0;       // told by the controller, not yet passed to the queue
+    bool text_follows_ = false;     // the timer of the text runs
     bool hotkey_consumed_ = false;  // the release of the hotkey is to be consumed as well
     std::optional<std::chrono::steady_clock::time_point> backspace_passed_;
 

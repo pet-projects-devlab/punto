@@ -32,7 +32,9 @@ Adapter::Adapter(Host& host) : host_(host), queue_(host), controller_(*this) {}
 
 bool Adapter::key(Layout engine, const RawKey& key) {
     engine_ = engine;
-    return key.released() ? released(key) : pressed(key);
+    const bool consumed = key.released() ? released(key) : pressed(key);
+    request_switch();
+    return consumed;
 }
 
 bool Adapter::pressed(const RawKey& key) {
@@ -74,6 +76,19 @@ bool Adapter::released(const RawKey& key) {
 }
 
 void Adapter::focus_in(Layout engine, const FieldInfo& field) {
+    if (switching_) {
+        if (field.client == kNobody) {
+            focus_out();
+            return;
+        }
+        if (engine == *switching_ && field.context == info_.context) {
+            held_back_.clear();  // caused by the switch: the field is still the same
+            engine_ = engine;
+            end_switch();
+            return;
+        }
+        end_switch();
+    }
     focus_out();
     if (field.client == kNobody) {
         return;
@@ -89,6 +104,10 @@ void Adapter::focus_in(Layout engine, const FieldInfo& field) {
 }
 
 void Adapter::focus_out() {
+    if (switching_) {
+        held_back_.push_back(HeldBack::FocusOut);
+        return;
+    }
     if (!field_) {
         return;
     }
@@ -98,11 +117,16 @@ void Adapter::focus_out() {
     field_.reset();
     report_.reset();
     requested_.reset();
+    wanted_.reset();
 }
 
 void Adapter::reset() {
     const auto last = std::max(backspace_passed_, queue_.last_output());
     if (info_.client != kShell && last && host_.now() - *last <= kOwnResetTime) {
+        return;
+    }
+    if (switching_) {
+        held_back_.push_back(HeldBack::Reset);
         return;
     }
     controller_.reset();
@@ -132,6 +156,7 @@ void Adapter::reported(const Report& report) {
     }
     queue_.reported(report);
     controller_.reported(*field_);
+    request_switch();
 }
 
 EraseWay Adapter::way() const {
@@ -144,16 +169,50 @@ EraseWay Adapter::way() const {
 
 void Adapter::timer_expired(Timer timer) {
     controller_.timer_expired(timer);
+    request_switch();
 }
 
 void Adapter::wait_expired() {
     queue_.wait_expired();
+    request_switch();
 }
 
-void Adapter::switch_expired() {}
+void Adapter::switch_expired() {
+    if (switching_) {
+        requested_.reset();
+        end_switch();
+    }
+}
+
+void Adapter::request_switch() {
+    if (!wanted_ || switching_ || text_follows_ || !queue_.idle()) {
+        return;
+    }
+    const auto layout = *std::exchange(wanted_, std::nullopt);
+    if (layout != engine_ && host_.switch_engine(layout)) {
+        switching_ = layout;
+        queue_.pause(true);
+        host_.start_switch_limit();
+    }
+}
+
+void Adapter::end_switch() {
+    switching_.reset();
+    host_.stop_switch_limit();
+    for (const auto event : std::exchange(held_back_, {})) {
+        if (event == HeldBack::Reset) {
+            controller_.reset();
+        } else {
+            focus_out();
+        }
+    }
+    queue_.pause(false);
+    request_switch();
+}
 
 void Adapter::set_enabled(bool enabled) {
     controller_.configure(Settings{.enabled = enabled, .excluded_programs = {}});
+    request_switch();
 }
 
 void Adapter::set_program(const std::string& program) {
@@ -187,6 +246,7 @@ void Adapter::tap_control(const FieldId&) {
 
 void Adapter::switch_layout(const FieldId&, Layout layout) {
     requested_ = layout;
+    wanted_ = layout;
 }
 
 void Adapter::start_timer(Timer timer, std::chrono::microseconds delay) {
@@ -196,11 +256,15 @@ void Adapter::start_timer(Timer timer, std::chrono::microseconds delay) {
         }
         // The queue paces the output, so the text may follow at the next turn of the main loop.
         delay = 0us;
+        text_follows_ = true;
     }
     host_.start_timer(timer, delay);
 }
 
 void Adapter::stop_timer(Timer timer) {
+    if (timer == Timer::Commit) {
+        text_follows_ = false;
+    }
     host_.stop_timer(timer);
 }
 
