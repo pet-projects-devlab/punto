@@ -11,6 +11,11 @@ namespace {
 
 // Delay of the commit after an erasing: the application must have handled it.
 constexpr std::chrono::milliseconds kCommitDelay{30};
+// Time an application gets for each erased character of an undo before the original text follows.
+constexpr std::chrono::milliseconds kUndoDelayPerCharacter{1};
+// The application sees the release of a modifier only after the input method: an erasing requested at once
+// would still be taken for, say, Ctrl+BackSpace.
+constexpr std::chrono::milliseconds kModifierReleaseDelay{30};
 // Longest text committed at once: hosts and applications refuse or cut longer ones.
 constexpr std::size_t kMaxCommitBytes = 1900;
 
@@ -24,6 +29,11 @@ std::size_t piece_length(std::string_view text) {
         --length;
     }
     return length;
+}
+
+// Whether a modifier that would change the meaning of an erasing is held.
+bool any(const Modifiers& held) {
+    return held.ctrl || held.alt || held.shift || held.super;
 }
 
 // The action of a selection hotkey.
@@ -52,6 +62,7 @@ Controller::Controller(Port& port) : port_(port) {}
 
 void Controller::configure(Settings settings) {
     settings_ = std::move(settings);
+    cancel_undo();
     selection_.end_undo();
     port_.clear_primary();
     held_code_ = 0;
@@ -76,18 +87,24 @@ bool Controller::press(const FieldId& field, const KeyPress& key) {
     held_code_ = 0;
     // A key pressed before the delayed commit gets the converted text in front of it.
     flush_pending_commit();
+    const auto action = selection_action(key.hotkey);
+    if (waiting_undo_ && action != waiting_undo_->action) {
+        cancel_undo();
+    }
     if (key.hotkey == Hotkey::ConvertWord) {
         selection_.end_undo();
         convert_word(field);
         return true;
     }
-    if (const auto action = selection_action(key.hotkey)) {
+    if (action) {
         held_code_ = key.code;
-        if (key.held.alt && !key.held.ctrl) {
-            // An application would open its menu for the lone Alt.
-            port_.tap_control(field);
+        if (!waiting_undo_) {
+            if (key.held.alt && !key.held.ctrl) {
+                // An application would open its menu for the lone Alt.
+                port_.tap_control(field);
+            }
+            run_selection_action(field, *action, any(key.held));
         }
-        run_selection_action(field, *action, false);
         return true;
     }
     selection_.key(key.input);
@@ -97,7 +114,12 @@ bool Controller::press(const FieldId& field, const KeyPress& key) {
     return false;
 }
 
-void Controller::release(const Modifiers&) {}
+void Controller::release(const Modifiers& still_held) {
+    if (waiting_undo_ && !undo_timer_running_ && !any(still_held)) {
+        undo_timer_running_ = true;
+        port_.start_timer(Timer::Undo, kModifierReleaseDelay);
+    }
+}
 
 void Controller::typed(const FieldId& field, const KeyInput& input) {
     if (!works_in(field)) {
@@ -154,6 +176,7 @@ void Controller::reset() {
     }
     session_.reset();
     last_key_text_.clear();
+    cancel_undo();
     selection_.end_undo();
 }
 
@@ -174,8 +197,13 @@ void Controller::pass_report(const Report& report) {
 }
 
 void Controller::timer_expired(Timer timer) {
-    if (timer == Timer::Commit) {
-        flush_pending_commit();
+    switch (timer) {
+        case Timer::Commit:
+            flush_pending_commit();
+            break;
+        case Timer::Undo:
+            run_waiting_undo();
+            break;
     }
 }
 
@@ -217,10 +245,17 @@ FieldState Controller::field_state(const FieldId& field) {
     return state;
 }
 
-void Controller::run_selection_action(const FieldId& field, SelectionAction action, bool) {
-    const auto command =
+void Controller::run_selection_action(const FieldId& field, SelectionAction action, bool modifier_held) {
+    auto command =
         selection_.request(action, field_state(field), port_.layout(field), port_.decimal_separator());
-    if (!command || command->erase > 0) {
+    if (!command) {
+        return;
+    }
+    if (command->erase > 0) {
+        waiting_undo_ = WaitingUndo{field, action, std::move(*command)};
+        if (!modifier_held) {
+            run_waiting_undo();
+        }
         return;
     }
     commit_text(field, command->insert);
@@ -232,6 +267,28 @@ void Controller::run_selection_action(const FieldId& field, SelectionAction acti
     }
     session_.reset();
     port_.clear_primary();
+}
+
+void Controller::run_waiting_undo() {
+    const auto undo = std::exchange(waiting_undo_, std::nullopt);
+    cancel_undo();  // stops the timer
+    if (!undo || !port_.exists(undo->field)) {
+        return;
+    }
+    const auto& command = undo->command;
+    replace_typed(undo->field, command.erase, command.insert,
+                  kCommitDelay + command.erase * kUndoDelayPerCharacter);
+    if (command.switch_to) {
+        switch_layout(undo->field, *command.switch_to);
+    }
+    session_.reset();
+    port_.clear_primary();
+}
+
+void Controller::cancel_undo() {
+    undo_timer_running_ = false;
+    port_.stop_timer(Timer::Undo);
+    waiting_undo_.reset();
 }
 
 void Controller::replace_typed(const FieldId& field, std::size_t erase, const std::string& insert,

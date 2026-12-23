@@ -517,7 +517,14 @@ TEST_CASE("Undo starts after the last modifier is released") {
 
 TEST_CASE("Undo without modifiers does not wait") {
     Host host;
-    convert_selection(host);
+    SECTION("after the next report") {
+        convert_selection(host);
+    }
+    SECTION("while the host still holds the replaced selection") {
+        host.report_now(selected("ghbdtn"));
+        host.press_hotkey(Hotkey::ConvertSelection);
+        host.take();
+    }
     CHECK(host.press_hotkey(Hotkey::ConvertSelection));
     CHECK(host.take() == Lines{"erase 6", "layout us"});
     CHECK(host.timers == std::map<Timer, std::chrono::microseconds>{{Timer::Commit, 36ms}});
