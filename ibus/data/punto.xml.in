@@ -4,7 +4,7 @@
     <description>Converts the last word typed in the wrong keyboard layout</description>
     <exec>@PUNTO_IBUS_PROGRAM@ --ibus</exec>
     <version>@PROJECT_VERSION@</version>
-    <author>Pet Projects</author>
+    <author>Pet Projects DevLab</author>
     <license>MIT</license>
     <homepage>https://devlab.by/punto</homepage>
     <textdomain>punto</textdomain>
@@ -15,7 +15,7 @@
             <description>US keyboard layout with Punto</description>
             <language>en</language>
             <license>MIT</license>
-            <author>Pet Projects</author>
+            <author>Pet Projects DevLab</author>
             <icon>ibus-keyboard</icon>
             <layout>us</layout>
             <symbol>en</symbol>
@@ -27,7 +27,7 @@
             <description>Russian keyboard layout with Punto</description>
             <language>ru</language>
             <license>MIT</license>
-            <author>Pet Projects</author>
+            <author>Pet Projects DevLab</author>
             <icon>ibus-keyboard</icon>
             <layout>ru</layout>
             <symbol>ru</symbol>

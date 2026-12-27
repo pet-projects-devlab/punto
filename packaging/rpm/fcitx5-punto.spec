@@ -7,7 +7,7 @@ Version:        %{punto_version}
 Release:        1%{?dist}
 Summary:        Fcitx5 addon that converts text typed in the wrong keyboard layout
 License:        MIT
-Packager:       Pet Projects <pet.projects@devlab.by>
+Packager:       Pet Projects DevLab <pet.projects@devlab.by>
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cmake
@@ -90,25 +90,25 @@ echo "punto: log out and in again."
 %config(noreplace) %{_sysconfdir}/xdg/autostart/punto.desktop
 
 %changelog
-* Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.4.1-1
+* Wed Dec 23 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.4.1-1
 - The install output says to log out and in again; no change in behavior.
 
-* Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.4.0-1
+* Wed Dec 23 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.4.0-1
 - Shared conversion controller; no change in behavior.
 
-* Wed Dec 23 2026 Pet Projects <pet.projects@devlab.by> - 0.3.2-1
+* Wed Dec 23 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.3.2-1
 - Fix a layout switch when the modifier is released before Pause.
 
-* Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.3.1-1
+* Tue Dec 22 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.3.1-1
 - Add the Russian translation of the Fcitx5 settings page.
 
-* Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.3.0-1
+* Tue Dec 22 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.3.0-1
 - Add actions on the selected text: conversion, case change and transliteration.
 - Add number to words for the selected number or money amount.
 - Add program exceptions: Punto leaves the excluded programs alone.
 
-* Tue Dec 22 2026 Pet Projects <pet.projects@devlab.by> - 0.2.0-1
+* Tue Dec 22 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.2.0-1
 - Add the package punto with the tray program.
 
-* Mon Dec 21 2026 Pet Projects <pet.projects@devlab.by> - 0.1.0-1
+* Mon Dec 21 2026 Pet Projects DevLab <pet.projects@devlab.by> - 0.1.0-1
 - First package.

@@ -1,4 +1,4 @@
-# Maintainer: Pet Projects <pet.projects@devlab.by>
+# Maintainer: Pet Projects DevLab <pet.projects@devlab.by>
 #
 # Built by tools/package/build.sh, which sets pkgver from the project version and provides the source
 # tarball made from HEAD with `git archive`. One build gives both packages; install them in one command.

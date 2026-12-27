@@ -1,7 +1,7 @@
 Source: fcitx5-punto
 Section: utils
 Priority: optional
-Maintainer: Pet Projects <pet.projects@devlab.by>
+Maintainer: Pet Projects DevLab <pet.projects@devlab.by>
 Build-Depends: debhelper-compat (= 13),
                cmake,
                gettext,
