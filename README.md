@@ -40,7 +40,7 @@ and install them in one command from the folder that holds them:
 ```bash
 # Ubuntu 26.04
 sudo apt install ./fcitx5-punto_0.4.1-1+ubuntu26.04_amd64.deb ./punto_0.4.1-1+ubuntu26.04_amd64.deb
-# Debian 13 (packages come with the next release; until then build from source, see below)
+# Debian 13
 sudo apt install ./fcitx5-punto_0.4.1-1+debian13_amd64.deb ./punto_0.4.1-1+debian13_amd64.deb
 # Fedora
 sudo dnf install ./fcitx5-punto-0.4.1-1.fc45.x86_64.rpm ./punto-0.4.1-1.fc45.x86_64.rpm
@@ -50,10 +50,10 @@ sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.1-1.x86_64.rpm ./pun
 sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
-On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release).
+On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release). The packages for Debian come with the
+next release; until then [build Punto from source](#kde-plasma-from-source).
 
-Then log out and in again, or run the setup script of the next section if there is one for your distribution: in a Wayland session it
-loads Punto at once. Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
+Then log out and in again, or run the setup script of the next section: in a Wayland session it loads Punto at once. Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
 
 #### Setting up Fcitx5 with a script
 
@@ -63,6 +63,7 @@ your distribution:
 | Script | For | Checked with |
 |---|---|---|
 | `fcitx5-setup-ubuntu.sh` | Kubuntu or Ubuntu 26.04 with KDE Plasma, Wayland and X11 | 26.04.1, Plasma 6.6.7, Fcitx5 5.1.19 |
+| `fcitx5-setup-debian.sh` | Debian 13 with KDE Plasma, Wayland and X11 | 13.8, Plasma 6.3.6, Fcitx5 5.1.12 |
 | `fcitx5-setup-fedora.sh` | Fedora KDE, Wayland | 45, Plasma 6.8.4, Fcitx5 5.1.25 |
 | `fcitx5-setup-opensuse.sh` | openSUSE Tumbleweed with KDE Plasma, Wayland | December 2026, Plasma 6.8.4, Fcitx5 5.1.23 |
 | `fcitx5-setup-arch.sh` | Arch Linux with KDE Plasma, Wayland | December 2026, Plasma 6.8.4, Fcitx5 5.1.25 |
@@ -74,7 +75,7 @@ Run it in the Plasma session as your normal user, in the folder that holds it, f
 bash fcitx5-setup-ubuntu.sh
 ```
 
-In a Wayland session everything works right after it; the script says when a new login is needed, as for the X11 session of Ubuntu.
+In a Wayland session everything works right after it; the script says when a new login is needed, as for the X11 session of Ubuntu and Debian.
 Programs that were open during the run may need a restart. The script
 
 - installs Fcitx5 with the package manager of the distribution (only this step asks for `sudo`);
@@ -90,6 +91,19 @@ Files that have to change are copied to `~/.config/fcitx5-setup-backup-<date>-<t
 second run changes nothing when everything is in place. The scripts do not install Punto, do not upgrade the system (on Arch and
 Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
 Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
+
+On Debian two things are different:
+
+- When a root password was set in the Debian installer, your user may not use `sudo`, and the script stops before it changes anything. Give your user the
+  rights with this command, which asks for the root password, with your login name in place of `NAME`. Then log out and in and run the script again.
+
+  ```bash
+  su - -c "apt-get install -y sudo && usermod -aG sudo NAME"
+  ```
+
+- Debian installs `im-config` together with Fcitx5. In a Wayland session it sets input method variables, which Plasma does not need and Fcitx5 warns about.
+  The script writes a `~/.xinputrc` that lets `im-config` work in X11 sessions only. If the variables are already set when you run it, it asks for a
+  new login.
 
 #### Troubleshooting
 
@@ -116,6 +130,12 @@ when KDE has only one layout. Fcitx5 also ignores the keys when they are held lo
   busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig
   ```
 
+  On Debian also run this: the Plasma of Debian 13 does not notice the changed file by itself.
+
+  ```bash
+  dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig
+  ```
+
 The keys count when they are released, so a quick Ctrl+Shift+mouse click switches the layout too. Only the side of the key that is pressed
 second counts: Left Ctrl, then the right Shift does not switch.
 
@@ -131,6 +151,8 @@ so KDE and Fcitx5 both switch.
   busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" \
     4 "KDE Keyboard Layout Switcher" "Switch to Next Keyboard Layout" "Keyboard Layout Switcher" "Switch to Next Keyboard Layout" 0
   ```
+
+  On Debian also run `dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig` after them.
 
 **An empty place in the tray instead of the flag.** Plasma looks up the icon folders when it starts. If `~/.local/share/icons/hicolor` was there
 already, made by another program, Plasma does not notice the flags that were added later. Log out and in, or run
@@ -150,6 +172,15 @@ started keeps running.
   kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$entry"
   systemd-run --user --collect punto
   ```
+
+**On Debian Fcitx5 was installed without the script.** `im-config`, which came with it, then starts Fcitx5 in place of Plasma and sets input method
+variables in the Wayland session; `env | grep IM_MODULE` shows them. Choose **Fcitx 5** in **System Settings → Keyboard → Virtual Keyboard**, **Apply**, and let
+`im-config` work in X11 sessions only. The first command keeps a file that you may already have; then log out and in.
+
+```bash
+cp ~/.xinputrc ~/.xinputrc-old
+echo '[ "$XDG_SESSION_TYPE" = wayland ] || run_im fcitx5' > ~/.xinputrc
+```
 
 ### GNOME (Ubuntu 26.04)
 
@@ -236,6 +267,8 @@ session, in the folder `punto`:
 ```bash
 # Ubuntu 26.04
 bash setup/fcitx5-setup-ubuntu.sh
+# Debian 13
+bash setup/fcitx5-setup-debian.sh
 # Fedora 45
 bash setup/fcitx5-setup-fedora.sh
 # openSUSE Tumbleweed
