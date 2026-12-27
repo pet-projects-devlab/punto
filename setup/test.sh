@@ -160,8 +160,8 @@ echo "dbus-send $* flags:$flags" >>/tmp/session/log'
     *setForeignShortcutKeys*)
         echo "busctl $*" >>/tmp/session/log
         [ "$(cat /tmp/session/shortcuts)" = follows ] || exit 0
-        old=$(kreadconfig6 --file kglobalshortcutsrc --group "$9" --key "${10}")
-        /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "$9" --key "${10}" "none,none,${old##*,}" ;;
+        entry=$(kreadconfig6 --file kglobalshortcutsrc --group "${10}" --key "${11}" | sed -E "s/^([^\\,]|\\\\.)*/none/")
+        /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "${10}" --key "${11}" "$entry" ;;
     *) exit 1 ;;
 esac'
     stub /opt/session/kwriteconfig6 'echo "kwriteconfig6 $*" >>/tmp/session/log
@@ -418,7 +418,7 @@ EOF
         want grep -qx 'Overview=Meta+Shift+W,Meta+W,Toggle Overview' "$home/.config/kglobalshortcutsrc"
         want grep -q '^Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,' "$home/.config/kglobalshortcutsrc"
         if [[ $shortcuts == stubborn ]]; then
-            says "Warning: the KDE shortcut \"$next\""; says_not Removed
+            says "Warning: the KDE shortcut \"$next\""; says_not "Removed the"
         else
             for list in "$next" "$russian"; do
                 [[ $(setting kglobalshortcutsrc 'KDE Keyboard Layout Switcher' "$list") == none,* ]] || problem "$shortcuts: $list is not none"

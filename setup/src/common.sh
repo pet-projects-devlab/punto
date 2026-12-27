@@ -1,11 +1,15 @@
 # What it does:
 #   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
 #   - selects Fcitx5 as the input method of KWin (System Settings -> Keyboard -> Virtual Keyboard);
-#   - leaves English (US) as the only KDE keyboard layout: Fcitx5 switches the layouts from now on;
+#   - leaves English (US) as the only KDE keyboard layout, and removes the keyboard options and changed shortcuts with which KDE
+#     switches layouts: Fcitx5 switches them from now on;
 #   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
-#   - sets the hotkeys Control+Space and Super+Space, and clears the hotkeys that switch groups;
+#   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the hotkeys that switch groups and the
+#     one on Left Shift alone;
 #   - uses one layout for all windows, without a popup near the input field;
-#   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes.
+#   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes;
+#   - when Punto is installed and the running Fcitx5 has not loaded it, starts Fcitx5 again and starts the tray program of Punto.
+# A new login is needed only when Fcitx5 does not run at the end, for example outside a Wayland session; the script says so.
 #
 # Run it as your normal user inside the Plasma session (not as root, not with sudo):
 #   bash fcitx5-setup-<your distribution>.sh
@@ -16,6 +20,12 @@ set -euo pipefail
 
 readonly STD_ENTRY=/usr/share/applications/org.fcitx.Fcitx5.desktop
 readonly DOWNLOADS=https://github.com/pet-projects-devlab/punto/releases
+readonly PUNTO_ADDON=/usr/share/fcitx5/addon/punto.conf
+
+# The hotkeys that switch the layout. Fcitx5 names a hotkey of modifiers by the key pressed last, hence one entry for each order.
+readonly TRIGGER_KEYS=(Control+Shift_L Shift+Control_L)
+readonly FORWARD_KEYS=(Super+space)
+readonly HOTKEY_NAMES="Left Ctrl+Shift or Super+Space"
 
 step() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
@@ -62,9 +72,10 @@ fcitx_runs_under_kwin() {
 # ------------------------------------------------------------------------------------------------------- files and backup
 
 # The path in the backup folder is the path in the home folder; a file outside it goes to outside-home/ there.
+NO_BACKUP=     # set while Fcitx5 is only started again, which ends with the settings as they were
 backup() { # file
     local copy
-    [ -e "$1" ] || return 0
+    [ -z "$NO_BACKUP" ] && [ -e "$1" ] || return 0
     case $1 in
         "$HOME"/*) copy=$BACKUP/${1#"$HOME"/} ;;
         *) copy=$BACKUP/outside-home/${1#/} ;;
@@ -136,40 +147,111 @@ write_files() {
 
 # ------------------------------------------------------------------------------------------------------------ KDE settings
 
+setting() { kreadconfig6 --file "$1" --group "$2" --key "$3"; } # file, group, key
+
+write_setting() { # file, group, key, value; tells the running programs
+    kwriteconfig6 --notify --file "$1" --group "$2" --key "$3" "$4" 2>/dev/null || true
+    # without a session bus the notification may fail
+    [ "$(setting "$1" "$2" "$3")" = "$4" ] || kwriteconfig6 --file "$1" --group "$2" --key "$3" "$4"
+}
+
 # English (US) only: with a second KDE layout both KDE and Fcitx5 would switch.
 readonly KDE_LAYOUT=(Use=true LayoutList=us VariantList= DisplayNames=)
 
-layout_value() { kreadconfig6 --file kxkbrc --group Layout --key "$1"; }
+layout_value() { setting kxkbrc Layout "$1"; }
+
+# An option such as grp:ctrl_shift_toggle keeps the second key from Fcitx5, even with a single KDE layout.
+layout_options() { layout_value Options | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d'; }
+switch_options() { layout_options | sed -n '/^grp:/p' | paste -sd, -; }
+other_options() { layout_options | sed '/^grp:/d' | paste -sd, -; }
 
 layout_differs() {
     local pair
     for pair in "${KDE_LAYOUT[@]}"; do
         [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] || return 0
     done
-    return 1
+    [ -n "$(switch_options)" ]
 }
 
 write_layout() {
-    local pair
+    local pair removed
     layout_differs || return 0
     backup "$CFG/kxkbrc"
     for pair in "${KDE_LAYOUT[@]}"; do
-        [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] ||
-            kwriteconfig6 --file kxkbrc --group Layout --key "${pair%%=*}" "${pair#*=}"
+        [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] || write_setting kxkbrc Layout "${pair%%=*}" "${pair#*=}"
     done
+    removed=$(switch_options)
+    if [ -n "$removed" ]; then
+        write_setting kxkbrc Layout Options "$(other_options)"
+        echo "Removed from the KDE keyboard settings: ${removed//,/, }"
+    fi
+    # KWin 6.3 does not watch the file, it listens only to this signal.
     dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig 2>/dev/null || true
 }
 
-selected_entry() { kreadconfig6 --file kwinrc --group Wayland --key InputMethod; }
+# The shortcuts of the KDE layout switcher: next layout, last used layout and one for each layout, whose names are translated.
+# An entry is "keys,default keys,name"; a comma inside is "\,", and a tab separates several combinations.
+readonly SWITCHER='KDE Keyboard Layout Switcher'
+readonly SHORTCUT_ENTRY='^(([^\,]|\\.)*),(([^\,]|\\.)*)(,.*)?$'
+
+shortcut_names() {
+    [ -e "$CFG/kglobalshortcutsrc" ] || return 0
+    awk -v group="[$SWITCHER]" '/^\[/ { inside = $0 == group; next }
+        inside && /=/ && !/^_k_friendly_name=/ { sub(/=.*/, ""); print }' "$CFG/kglobalshortcutsrc"
+}
+
+changed_keys() { # name: prints the keys when the user changed them; fails for the default and for no keys
+    [[ "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]] || return 1
+    case ${BASH_REMATCH[1]} in '' | none | "${BASH_REMATCH[3]}") return 1 ;; esac
+    printf '%s' "${BASH_REMATCH[1]}"
+}
+shortcut_unchanged() { ! changed_keys "$1" >/dev/null; }
+
+shortcuts_differ() {
+    local name names
+    mapfile -t names < <(shortcut_names)
+    for name in "${names[@]}"; do
+        shortcut_unchanged "$name" || return 0
+    done
+    return 1
+}
+
+# KWin holds the shortcuts in memory and writes the file, so the shortcut service has to change them.
+clear_over_bus() { # name
+    busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys 'asa(ai)' \
+        4 "$SWITCHER" "$1" 'Keyboard Layout Switcher' "$1" 0 >/dev/null 2>&1 &&
+        wait_for 3 shortcut_unchanged "$1"
+}
+
+clear_in_file() { # name
+    [[ "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]] || return 0
+    kwriteconfig6 --file kglobalshortcutsrc --group "$SWITCHER" --key "$1" "none,${BASH_REMATCH[3]}${BASH_REMATCH[5]}" || true
+}
+
+clear_shortcuts() {
+    local name names keys
+    mapfile -t names < <(shortcut_names)
+    for name in "${names[@]}"; do
+        keys=$(changed_keys "$name") || continue
+        backup "$CFG/kglobalshortcutsrc"
+        clear_over_bus "$name" || clear_in_file "$name"
+        keys=${keys//$'\t'/, }
+        if shortcut_unchanged "$name"; then
+            echo "Removed the KDE shortcut \"$name\": ${keys//\\,/,}"
+        else
+            warn "the KDE shortcut \"$name\" (${keys//\\,/,}) was not removed. Clear it in System Settings -> Keyboard."
+        fi
+    done
+}
+
+selected_entry() { setting kwinrc Wayland InputMethod; }
 
 is_fcitx_entry() { case ${1,,} in *fcitx*) true ;; *) false ;; esac; }
 
 select_entry() { # entry or nothing; a running KWin starts or stops the input method at once
     [ "$(selected_entry)" != "$1" ] || return 0
     backup "$CFG/kwinrc"
-    kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$1" 2>/dev/null || true
-    # without a session bus the notification may fail
-    [ "$(selected_entry)" = "$1" ] || kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$1"
+    write_setting kwinrc Wayland InputMethod "$1"
 }
 
 # ------------------------------------------------------------------------------------------------------- stop and start
@@ -182,6 +264,11 @@ stop_fcitx() {
     if kwin_runs; then wait_for 10 fcitx_stopped || true; fi
     kill_fcitx
 }
+start_fcitx() {
+    select_entry "$ENTRY"
+    if kwin_runs; then wait_for 10 fcitx_runs || true; fi
+    start_service
+}
 fcitx_stopped() { ! fcitx_runs; }
 kill_fcitx() { # one that KWin did not start
     fcitx_runs || return 0
@@ -189,10 +276,10 @@ kill_fcitx() { # one that KWin did not start
     wait_for 5 fcitx_stopped || die "Fcitx5 does not stop. Log out, log in and start this script again."
 }
 
-wait_for() { # seconds, command
+wait_for() { # seconds, command with its arguments
     local i
     for ((i = $1 * 4; i > 0; i--)); do
-        "$2" && return 0
+        "${@:2}" && return 0
         sleep 0.25
     done
     return 1
@@ -211,6 +298,38 @@ finish() {
     fi
     rm -rf "$STAGE"
     exit "$status"
+}
+
+# Plasma does not notice new icons when the folder hicolor existed at its start. The signal makes it read the folders again. It has
+# to come before Fcitx5 starts: an icon that the tray did not find stays an empty place.
+refresh_icons() {
+    dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
+}
+
+# ----------------------------------------------------------------------------------------------------------- an installed Punto
+
+# Whether Punto is enabled in the running Fcitx5: "true", "false", or nothing when that Fcitx5 does not know Punto.
+# An addon in the answer is ["punto","name","comment",category,configurable,enabled,...].
+punto_state() {
+    busctl --user --auto-start=no --json=short call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 GetAddonsV2 2>/dev/null |
+        sed -nE 's/.*\["punto",("([^"\]|\\.)*",){2}[0-9]+,(true|false),(true|false).*/\4/p' || true
+}
+punto_known() { [ -n "$(punto_state)" ]; }
+
+# Fcitx5 looks for new addons only when it starts.
+punto_unknown() { [ -e "$PUNTO_ADDON" ] && { ! fcitx_runs || ! punto_known; }; }
+
+reload_fcitx() {
+    NO_BACKUP=yes
+    stop_fcitx
+    start_fcitx
+}
+
+# Only after Fcitx5 loaded Punto for the first time: the program turns Punto on, also when the user had ended it.
+start_punto() {
+    kwin_runs && command -v punto >/dev/null && wait_for 5 punto_known || return 0
+    [ "$(punto_state)" = true ] && ! pgrep -u "$(id -u)" -x punto >/dev/null || return 0
+    systemd-run --user --quiet --collect punto 2>/dev/null || warn "the tray program did not start. Start Punto from the application menu."
 }
 
 # -------------------------------------------------------------------------------------------------- the popup user service
@@ -232,6 +351,14 @@ start_service() {
 }
 
 # ---------------------------------------------------------------------------------------------------------- the wanted files
+
+key_list() { # keys: the entries of a hotkey in the settings of Fcitx5
+    local i=0 key
+    for key in "$@"; do
+        echo "$i=$key"
+        i=$((i + 1))
+    done
+}
 
 collect_files() {
     local icons=$DATA/icons/hicolor/scalable/apps methods=$DATA/fcitx5/inputmethod
@@ -261,16 +388,21 @@ Layout=
 0="Группа 1"
 EOF
 
-    wanted_file "$CFG/fcitx5/config" <<'EOF'
+    wanted_file "$CFG/fcitx5/config" <<EOF
 [Hotkey]
 # Trigger keys also switch between the input methods of the group
 EnumerateWithTriggerKeys=True
+# Milliseconds: a hotkey of modifiers that is held longer does nothing
+ModifierOnlyKeyTimeout=600
 
 [Hotkey/TriggerKeys]
-0=Control+space
+$(key_list "${TRIGGER_KEYS[@]}")
+
+# By default Left Shift alone switches from the second layout to the first
+[Hotkey/AltTriggerKeys]
 
 [Hotkey/EnumerateForwardKeys]
-0=Super+space
+$(key_list "${FORWARD_KEYS[@]}")
 
 [Hotkey/EnumerateGroupForwardKeys]
 
@@ -401,7 +533,7 @@ EOF
 
 anything_differs() {
     local i
-    ! is_fcitx_entry "$(selected_entry)" || layout_differs || service_differs || extra_differs && return 0
+    ! is_fcitx_entry "$(selected_entry)" || layout_differs || shortcuts_differ || service_differs || extra_differs && return 0
     for i in "${!FILES[@]}"; do
         ! file_differs "$i" || return 0
     done
@@ -412,14 +544,19 @@ final_message() {
     echo
     if fcitx_runs_under_kwin || { fcitx_runs && ! kwin_runs; }; then
         echo "$1 Fcitx5 is running."
-        echo "Check: click into a text field (for example in Kate) and press Super+Space or Control+Space. The layout and the"
-        echo "flag in the tray change, and the layout name appears in the screen centre."
+        echo "Check: click into a text field (for example in Kate) and press $HOTKEY_NAMES. The layout and"
+        echo "the flag in the tray change, and the layout name appears in the screen centre."
         echo "Programs that were already open may need a restart."
     else
         echo "$1 Now log out and log in again: Fcitx5 starts with the Plasma session."
     fi
     if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
-    echo "Punto itself is a separate package: $DOWNLOADS"
+    if fcitx_runs && punto_unknown; then
+        echo "Punto is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
+    else
+        echo "Punto itself is a separate package: $DOWNLOADS"
+        echo "After you install it, run this script again, or log out and log in."
+    fi
 }
 
 main() {
@@ -453,8 +590,15 @@ main() {
 
     step "Comparing the settings"
     collect_files
+    local load_punto=false
+    ! punto_unknown || load_punto=true
     if ! anything_differs; then
-        final_message "Everything is set up already, nothing was changed."
+        if "$load_punto" && kwin_runs; then
+            step "Starting Fcitx5 again to load Punto"
+            reload_fcitx
+            start_punto
+        fi
+        final_message "Everything is set up already, no setting was changed."
         return
     fi
 
@@ -462,6 +606,7 @@ main() {
     stop_fcitx
 
     step "Writing the settings"
+    clear_shortcuts     # before the layouts: KWin forgets the shortcut of a layout together with the layout
     write_layout
     write_files
     enable_service
@@ -471,8 +616,8 @@ main() {
     # A program may have started it over D-Bus in the meantime. When that one ends, it writes its old profile.
     kill_fcitx
     write_files
-    select_entry "$ENTRY"
-    if kwin_runs; then wait_for 10 fcitx_runs || true; fi
-    start_service
+    refresh_icons
+    start_fcitx
+    if "$load_punto"; then start_punto; fi
     final_message "Done."
 }
