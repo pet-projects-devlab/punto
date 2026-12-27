@@ -161,8 +161,9 @@ so KDE and Fcitx5 both switch.
 
   On Debian also run `dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig` after them.
 
-**An empty place in the tray instead of the flag.** Plasma looks up the icon folders when it starts. If `~/.local/share/icons/hicolor` was there
-already, made by another program, Plasma does not notice the flags that were added later. Log out and in, or run
+**An empty place or a second Punto icon in the tray instead of the flag.** Plasma looks up the icon folders when it starts. If
+`~/.local/share/icons/hicolor` was there already, made by another program, Plasma does not notice the flags that were added later. Without Punto
+the place of the flag is empty; with Punto installed, Plasma shows a second Punto icon there. Log out and in, or run
 `systemctl --user restart plasma-plasmashell`; the panel disappears for a moment.
 
 **Punto does not start after the installation, or its icon stays gray.** The packages start Punto only at the next login, and a running Fcitx5 does not
