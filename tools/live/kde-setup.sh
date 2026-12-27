@@ -6,13 +6,17 @@
 # automatic login to Plasma, Kate, Spectacle, python3-evdev and a user that may write to /dev/uinput.
 #
 # Usage, from the checkout root; DISTRO is ubuntu, fedora, opensuse, arch or manjaro:
-#   tools/live/kde-setup.sh DISTRO setup          copy the script there and run it in the session, as a user does it
-#   tools/live/kde-setup.sh DISTRO again          run it a second time: the same Fcitx5 process, no new backup folder
+#   tools/live/kde-setup.sh DISTRO byhand VARIANT [folder]  a system where KDE switches layouts: US and Russian with the option
+#                                                 ctrl_shift, lctrl_lshift or alt_shift, or with shortcuts (shortcut). "folder" makes an
+#                                                 icon folder of another program and starts plasmashell again, so Plasma misses new icons
+#   tools/live/kde-setup.sh DISTRO setup [FILE]   copy the script (or FILE) there and run it in the session, as a user does it
+#   tools/live/kde-setup.sh DISTRO again [punto]  run it a second time: the same Fcitx5 process, no new backup folder; with "punto", after
+#                                                 the packages were installed: a new Fcitx5 process, no new backup folder
 #   tools/live/kde-setup.sh DISTRO login          log out and in
 #   tools/live/kde-setup.sh ubuntu x11            install the Plasma X11 session, use it for the automatic login (SDDM), log in again
 #   tools/live/kde-setup.sh DISTRO logins [N]     N times (10) log out and in, each time with the check "session"
 #   tools/live/kde-setup.sh DISTRO punto FILE...  install the packages of Punto; then log in again
-#   tools/live/kde-setup.sh DISTRO check [part...]  parts of kde-check.py: session hotkeys convert (default: all)
+#   tools/live/kde-setup.sh DISTRO check [part...]  parts of kde-check.py, which lists them (default: session hotkeys convert)
 #   tools/live/kde-setup.sh DISTRO replace        fcitx5 -r in the session: which process is the parent of the new Fcitx5
 #   tools/live/kde-setup.sh DISTRO shots FOLDER   copy the screenshots of the checks
 set -euo pipefail
@@ -59,22 +63,53 @@ local_script=$(dirname "$0")/../../setup/$script
 [ -f "$local_script" ] || usage
 
 case $command in
+    byhand)
+        case ${1:-} in
+            ctrl_shift | lctrl_lshift | alt_shift) options=compose:ralt,grp:${1}_toggle ;;
+            shortcut) options=compose:ralt ;;
+            *) usage ;;
+        esac
+        [ "${2:-}" != folder ] || on_vm "$in_session"'
+mkdir -p ~/.local/share/icons/hicolor/48x48/apps
+cp /usr/share/icons/hicolor/48x48/apps/*.png ~/.local/share/icons/hicolor/48x48/apps/
+systemctl --user restart plasma-plasmashell; sleep 6; pgrep -x plasmashell >/dev/null'
+        on_vm "$in_session
+options=$options variant=$1"'
+layout() { kwriteconfig6 --notify --file kxkbrc --group Layout --key "$1" "$2"; }
+layout Use true; layout ResetOldOptions true; layout LayoutList us,ru; layout Options "$options"; sleep 2
+switcher="KDE Keyboard Layout Switcher"
+keys() { # name, number of the keys
+    busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" 4 "$switcher" "$1" \
+        "Keyboard Layout Switcher" "$1" 1 4 "$2" 0 0 0
+}
+if [ "$variant" = shortcut ]; then
+    russian=$(busctl --user --auto-start=no --json=short call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel allActionsForComponent as 4 \
+        "$switcher" "" "" "" | grep -o "Switch keyboard layout to Russian" | head -n 1)
+    [ -n "$russian" ] || { echo "KWin has no shortcut for the Russian layout" >&2; exit 1; }
+    keys "Switch to Next Keyboard Layout" $((0x06000000)); keys "$russian" $((0x18000052)); sleep 2      # Ctrl+Shift, Meta+Alt+R
+fi
+echo "KWin: $(busctl --user --auto-start=no --json=short call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList)"
+echo "options: $(kreadconfig6 --file kxkbrc --group Layout --key Options)"
+grep -A 6 -F "[$switcher]" ~/.config/kglobalshortcutsrc'
+        ;;
     setup)
-        on_vm "cat >$script" <"$local_script"
+        on_vm "cat >$script" <"${1:-$local_script}"
         on_vm "$in_session
 bash $script"
         ;;
     again)
-        on_vm "$in_session"'
+        on_vm "$in_session
+kind=${1:-same}"'
 set -o pipefail
-now() { echo "Fcitx5: $(pgrep -x fcitx5 | xargs) under $(ps -o comm= -p "$(ps -o ppid= -p "$(pgrep -xo fcitx5)" | tr -d " ")")"
-ls -d ~/.config/fcitx5-setup-backup-* 2>/dev/null; }
+process() { echo "Fcitx5: $(pgrep -x fcitx5 | xargs) under $(ps -o comm= -p "$(ps -o ppid= -p "$(pgrep -xo fcitx5)" | tr -d " ")")"; }
+backups() { ls -d ~/.config/fcitx5-setup-backup-* 2>/dev/null; }
 under=kwin_wayland; [ "$XDG_SESSION_TYPE" != x11 ] || under=
-before=$(now)
-bash '"$script"' | tail -n 12 || { echo "FAIL: Second run in a live session changes nothing, the script failed"; exit 1; }
-after=$(now); echo "$after"
-[ "$before" = "$after" ] && [ "$(pgrep -xc fcitx5)" = 1 ] && [[ $after == *"under $under"* ]] && echo "PASS: Second run in a live session changes nothing" && exit 0
-echo "FAIL: Second run in a live session changes nothing, before: $before"; exit 1'
+before=$(process) backups=$(backups) name="Second run in a live session changes nothing"
+[ "$kind" != punto ] || name="Another run loads Punto"
+bash '"$script"' | tail -n 12 || { echo "FAIL: $name, the script failed"; exit 1; }
+after=$(process); echo "$after"; now=same; [ "$before" = "$after" ] || now=punto
+[ "$now" = "$kind" ] && [ "$backups" = "$(backups)" ] && [ "$(pgrep -xc fcitx5)" = 1 ] && [[ $after == *"under $under"* ]] && echo "PASS: $name" && exit 0
+echo "FAIL: $name, before: $before"; ls -d ~/.config/fcitx5-setup-backup-*; exit 1'
         ;;
     login) login ;;
     x11)
