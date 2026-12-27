@@ -95,6 +95,13 @@ exits() { [[ $code -eq $1 ]] || problem "exit code $code instead of $1"; }
 fails() { [[ $code -ne 0 ]] || problem "exit code 0"; }
 new_home() { home=$1; install -d -o tester -g "$(id -gn tester)" "$home"; }
 as_tester() { sudo -u tester env -i "HOME=$home" LANG=C.UTF-8 PATH=/usr/bin:/bin "$@"; }
+# A home folder where everything is set up already: a copy of the first one.
+ready_home() { # name
+    local unit=.config/systemd/user/fcitx5-layout-osd.service
+    new_home "/home/tester/$1"
+    cp -a /home/tester/.config /home/tester/.local "$home/"; [[ $distro != ubuntu ]] || cp -a /home/tester/.xinputrc "$home/"
+    ln -sfn "$home/$unit" "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
+}
 put_file() { as_tester mkdir -p "$(dirname "$1")" </dev/null; as_tester tee "$1" >/dev/null; }
 
 packages() {
@@ -115,6 +122,7 @@ installed() {
 state() { (cd "$1" && find . -printf '%P %y %m %l\n' | sort && find . -type f -print0 | sort -z | xargs -0r sha256sum); }
 backups() { find "$home/.config" -maxdepth 1 -name 'fcitx5-setup-backup-*' 2>/dev/null; }
 setting() { as_tester kreadconfig6 --file "$1" --group "$2" --key "$3"; }
+section() { awk -v name="[$1]" '/^\[/ { inside = $0 == name; next } inside && NF && !/^#/' "$config/fcitx5/config" | xargs; }
 im() { setting kwinrc Wayland InputMethod; }
 is() { [[ $1 == "$2" ]] || problem "\"$1\" instead of \"$2\""; }
 still() { # folder, its earlier state
@@ -125,6 +133,61 @@ still() { # folder, its earlier state
 stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; } # file, commands
 
 selected_after() { [[ $(im) == /usr/share/applications/org.fcitx.Fcitx5.desktop ]] || problem "after $1: \"$(im)\" is selected"; }
+
+# A Plasma Wayland session made of stubs in /opt/session, with its state in /tmp/session:
+#   log       the calls that matter, in their order
+#   kwin      KWin runs; it starts Fcitx5 when an entry is selected and stops it when the entry is cleared
+#   fcitx5    Fcitx5 runs; the content is its process number
+#   addons    the answer of Fcitx5 about its addons; a new Fcitx5 knows Punto when it is installed
+#   punto     the tray program runs
+#   shortcuts how the shortcut service behaves: follows, silent (answers, but the file stays) or stubborn (every change of the file is lost)
+#   interrupt the script gets a signal when it clears the entry
+make_session_stubs() {
+    mkdir -p /opt/session
+    stub /opt/session/sudo 'exit 0'
+    stub /opt/session/punto 'exit 0'
+    stub /opt/session/ps 'case "$*" in *ppid=*) echo 1 ;; *) echo kwin_wayland ;; esac'
+    stub /opt/session/pkill 'rm -f /tmp/session/fcitx5'
+    stub /opt/session/systemctl 'exit 0'
+    stub /opt/session/systemd-run 'echo "systemd-run $*" >>/tmp/session/log; touch /tmp/session/punto'
+    stub /opt/session/pgrep 'for name; do :; done
+case $name in kwin_wayland) name=kwin ;; esac
+[ -e "/tmp/session/$name" ] && cat "/tmp/session/$name"'
+    stub /opt/session/dbus-send 'flags=no; [ ! -s "$HOME/.local/share/icons/hicolor/scalable/apps/punto-flag-ru.svg" ] || flags=yes
+echo "dbus-send $* flags:$flags" >>/tmp/session/log'
+    stub /opt/session/busctl 'case "$*" in
+    *GetAddonsV2*) [ -e /tmp/session/fcitx5 ] && cat /tmp/session/addons ;;
+    *setForeignShortcutKeys*)
+        echo "busctl $*" >>/tmp/session/log
+        [ "$(cat /tmp/session/shortcuts)" = follows ] || exit 0
+        old=$(kreadconfig6 --file kglobalshortcutsrc --group "$9" --key "${10}")
+        /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "$9" --key "${10}" "none,none,${old##*,}" ;;
+    *) exit 1 ;;
+esac'
+    stub /opt/session/kwriteconfig6 'echo "kwriteconfig6 $*" >>/tmp/session/log
+case "$*" in *kglobalshortcutsrc*) [ "$(cat /tmp/session/shortcuts)" != stubborn ] || exit 0 ;; esac
+/usr/bin/kwriteconfig6 "$@"
+case "$*" in *"--key InputMethod "*) ;; *) exit 0 ;; esac
+[ -e /tmp/session/kwin ] || exit 0
+for value; do :; done
+if [ -n "$value" ]; then
+    echo $$ >/tmp/session/fcitx5; addons true
+else
+    rm -f /tmp/session/fcitx5
+    if [ -e /tmp/session/interrupt ]; then rm /tmp/session/interrupt; kill -TERM $PPID; sleep 0.2; fi
+fi'
+    # $1: is Punto enabled? A comment with quotes and brackets must not disturb the reader.
+    stub /opt/session/addons 'punto=; [ ! -e /usr/share/fcitx5/addon/punto.conf ] || punto=",[\"punto\",\"Punto\",\"Converts \\\"text\\\", [a]\",1,true,$1,false,[],[]]"
+printf "%s\n" "{\"type\":\"a(sssibbbasas)\",\"data\":[[[\"clipboard\",\"Clipboard\",\"\",1,true,false,false,[\"punto\"],[]]$punto,[\"xcb\",\"XCB\",\"\",1,true,true,false,[],[]]]]}" >/tmp/session/addons'
+}
+new_session() { # stopped or running: Fcitx5 at the start
+    rm -rf /tmp/session; mkdir /tmp/session
+    touch /tmp/session/log /tmp/session/kwin; echo follows >/tmp/session/shortcuts
+    [[ $1 == stopped ]] || { echo 4711 >/tmp/session/fcitx5; /opt/session/addons true; }
+    chown -R tester /tmp/session
+}
+logged() { grep -nF -- "$1" /tmp/session/log | head -n 1 | cut -d: -f1; }   # the line of the first such call
+before() { [[ -n $(logged "$1") && -n $(logged "$2") && $(logged "$1") -lt $(logged "$2") ]] || problem "not in this order: $1, $2"; }
 
 # What the scenarios "is refused" have in common: nothing was installed or written.
 nothing_done() {
@@ -154,7 +217,7 @@ inside() {
     home_before=$(state "$home")
 
     # --- nothing is installed yet
-    other='s/^ID=.*/ID=debian/; s/^VERSION_ID=.*/VERSION_ID="13"/'
+    other='s/^ID=.*/ID=linuxmint/; s/^VERSION_ID=.*/VERSION_ID="23"/'
     os_release "$other"; run; nothing_done; says "$expected"
     # A derivative names its parent in ID_LIKE.
     os_release "s/^ID=.*/ID=neon\nID_LIKE=\"$(. /root/os-release; echo "$ID")\"/"; run; nothing_done; says "$expected"
@@ -209,10 +272,14 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     is "$(setting kxkbrc Layout VariantList)" ''; is "$(setting kxkbrc Layout DisplayNames)" ''
     is "$(grep -E '^(Name|DefaultIM|Default Layout)=' "$config/fcitx5/profile" | xargs)" \
         "$(echo 'Name="Группа 1" Default Layout=us DefaultIM=keyboard-ru Name=keyboard-us Name=keyboard-ru' | xargs)"
-    is "$(grep -A1 'TriggerKeys\]' "$config/fcitx5/config" | tail -1)" '0=Control+space'
-    is "$(grep -A1 'EnumerateForwardKeys\]' "$config/fcitx5/config" | tail -1)" '0=Super+space'
-    is "$(grep -A1 'EnumerateGroupForwardKeys\]' "$config/fcitx5/config" | tail -1)" ''
-    is "$(grep -A1 'EnumerateGroupBackwardKeys\]' "$config/fcitx5/config" | tail -1)" ''
+    is "$(section Hotkey/TriggerKeys)" '0=Control+Shift_L 1=Shift+Control_L'
+    is "$(section Hotkey/EnumerateForwardKeys)" '0=Super+space'
+    for list in AltTriggerKeys EnumerateGroupForwardKeys EnumerateGroupBackwardKeys; do
+        want grep -qxF "[Hotkey/$list]" "$config/fcitx5/config"
+        is "$(section "Hotkey/$list")" ''
+    done
+    want grep -qx 'ModifierOnlyKeyTimeout=600' "$config/fcitx5/config"
+    want_not grep -qi 'Control+space' "$config/fcitx5/config"
     want grep -qx 'ShareInputState=All' "$config/fcitx5/config"
     want grep -qx 'ShowInputMethodInformation=False' "$config/fcitx5/config"
     want grep -qx 'showInputMethodInformationWhenFocusIn=False' "$config/fcitx5/config"
@@ -220,7 +287,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     # A program starts Fcitx5 over D-Bus during the run, and Fcitx5 writes its old profile when it ends.
     new_home /home/tester/started
     mkdir -p /opt/started; cp /opt/quick/sudo /opt/started/
-    stub /opt/started/dbus-send 'touch /tmp/fcitx5-runs'
+    stub /opt/started/dbus-send 'case "$*" in *reloadConfig*) touch /tmp/fcitx5-runs ;; esac'
     stub /opt/started/pgrep 'case "$*" in *fcitx5) test -e /tmp/fcitx5-runs ;; *) exit 1 ;; esac'
     stub /opt/started/pkill 'rm /tmp/fcitx5-runs; echo old >"$HOME/.config/fcitx5/profile"'
     run PATH=/opt/started:/usr/bin:/bin; exits 0
@@ -257,7 +324,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     still "$home" "$first"; is "$(backups)" ''
     sed -i 's/^Layout=$/# Layout=/' "$config/fcitx5/profile"
     sed -i 's/^EnumerateWithTriggerKeys=True$/# &/; s/^\[Behavior\]$/&\n# Active By Default\nActiveByDefault=False/
-        /^\[Hotkey\/EnumerateGroup/d; s/^\[Hotkey\]$/&\nEnumerateGroupForwardKeys=\nEnumerateGroupBackwardKeys=/' "$config/fcitx5/config"
+        /^\[Hotkey\/EnumerateGroup/d; /^\[Hotkey\/AltTriggerKeys/d; s/^\[Hotkey\]$/&\nAltTriggerKeys=\nEnumerateGroupForwardKeys=\nEnumerateGroupBackwardKeys=/' "$config/fcitx5/config"
     first=$(state "$home")
     run; exits 0
     still "$home" "$first"; is "$(backups)" ''
@@ -269,10 +336,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
         'fcitx5/config:/^EnumerateGroupForwardKeys=$/d' 'fcitx5/config:s/ShareInputState=All/ShareInputState=No/' \
         'fcitx5/profile:s/keyboard-ru/keyboard-by/' 'fcitx5/profile:/Items\/1/,/Layout/d' 'kxkbrc:s/^LayoutList=us/LayoutList=us,ru/' \
         'kwinrc:s/^InputMethod=.*/InputMethod=/' 'systemd/user/fcitx5-layout-osd.service:s/always/no/'; do
-        new_home "/home/tester/change"
-        cp -a /home/tester/.config /home/tester/.local "$home/"; [[ $distro != ubuntu ]] || cp -a /home/tester/.xinputrc "$home/"
-        mkdir -p "$home/.config/systemd/user/graphical-session.target.wants"
-        ln -sfn "$home/.config/systemd/user/fcitx5-layout-osd.service" "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
+        ready_home change
         file=$home/.config/${change%%:*}
         sed -i "${change#*:}" "$file"; cp -a "$file" /tmp/changed
         run "$quick"; exits 0
@@ -297,7 +361,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     says "$other"
     is "$(im)" "$std"; is "$(setting kxkbrc Layout LayoutList)" us; is "$(setting kxkbrc Layout VariantList)" ''
     # settings the script does not own stay
-    is "$(setting kwinrc Compositing Enabled)" true; is "$(setting kxkbrc Layout Options)" grp:alt_shift_toggle
+    is "$(setting kwinrc Compositing Enabled)" true; is "$(setting kxkbrc Layout Options)" ''
     first=$(state "$home"); run; exits 0; still "$home" "$first"
 
     # Configuration and data folders outside the home folder: their backup is inside the backup folder too.
@@ -310,6 +374,135 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     want grep -q 'keyboard-ru' /srv/conf/fcitx5/profile
     want_not test -e "$home/.config/fcitx5"
     check "Changed files are backed up"
+
+    # --- the layout switching of KDE; most cases in a session made of stubs
+    make_session_stubs
+    local session=PATH=/opt/session:/usr/bin:/bin options kept shortcuts next='Switch to Next Keyboard Layout' russian='Switch keyboard layout to Русская'
+    while IFS='|' read -r options kept; do
+        new_home /home/tester/options
+        printf '[Layout]\nLayoutList=us,ru\nOptions=%s\nResetOldOptions=true\n' "$options" | put_file "$home/.config/kxkbrc"
+        cp "$home/.config/kxkbrc" /tmp/changed
+        new_session stopped
+        run "$session"; exits 0
+        is "$(setting kxkbrc Layout Options)" "$kept"; is "$(setting kxkbrc Layout ResetOldOptions)" true
+        for list in ${options//,/ }; do case $list in grp:*) says "$list" ;; *) says_not "$list" ;; esac; done
+        want cmp /tmp/changed "$(backups)/.config/kxkbrc"
+        want grep -q -- '--notify --file kxkbrc .*LayoutList us$' /tmp/session/log
+        want grep -q 'reloadConfig' /tmp/session/log
+        first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
+        rm -rf "$home"
+    done <<'EOF'
+compose:ralt,grp:ctrl_shift_toggle,caps:escape,grp:alt_shift_toggle|compose:ralt,caps:escape
+grp:lctrl_lshift_toggle|
+compose:ralt, grp:win_space_toggle , grp_led:scroll|compose:ralt,grp_led:scroll
+EOF
+    check "KDE layout options are removed"
+
+    for shortcuts in follows silent stubborn "no session"; do
+        new_home /home/tester/shortcuts
+        put_file "$home/.config/kglobalshortcutsrc" <<'EOF'
+[KDE Keyboard Layout Switcher]
+Switch keyboard layout to Русская=Ctrl+\\,,none,Switch keyboard layout to Русская
+Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,Switch to Last-Used Keyboard Layout
+Switch to Next Keyboard Layout=Ctrl+Shift\tMeta+Space,Meta+Alt+K,Switch to Next Keyboard Layout
+_k_friendly_name=Keyboard Layout Switcher
+
+[kwin]
+Overview=Meta+Shift+W,Meta+W,Toggle Overview
+EOF
+        cp "$home/.config/kglobalshortcutsrc" /tmp/changed
+        new_session stopped; echo "$shortcuts" >/tmp/session/shortcuts
+        if [[ $shortcuts == "no session" ]]; then run "$quick"; else run "$session"; fi
+        exits 0
+        want cmp /tmp/changed "$(backups)/.config/kglobalshortcutsrc"
+        want grep -qx 'Overview=Meta+Shift+W,Meta+W,Toggle Overview' "$home/.config/kglobalshortcutsrc"
+        want grep -q '^Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,' "$home/.config/kglobalshortcutsrc"
+        if [[ $shortcuts == stubborn ]]; then
+            says "Warning: the KDE shortcut \"$next\""; says_not Removed
+        else
+            for list in "$next" "$russian"; do
+                [[ $(setting kglobalshortcutsrc 'KDE Keyboard Layout Switcher' "$list") == none,* ]] || problem "$shortcuts: $list is not none"
+            done
+            says "Removed the KDE shortcut \"$next\": Ctrl+Shift, Meta+Space"
+            says "Removed the KDE shortcut \"$russian\": Ctrl+,"
+            first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
+        fi
+        case $shortcuts in
+            follows)
+                before setForeignShortcutKeys 'LayoutList us'
+                want_not grep -q 'kwriteconfig6.*kglobalshortcutsrc' /tmp/session/log
+                ;;
+            silent | "no session") want grep -q "^$next=none,Meta+Alt+K,$next\$" "$home/.config/kglobalshortcutsrc" ;;
+        esac
+        rm -rf "$home"
+    done
+    check "KDE layout shortcuts are cleared"
+
+    new_home /home/tester/keyboard
+    printf '[Layout]\nModel=pc104\nOptions=compose:ralt, caps:escape\nSwitchMode=Window\n' | put_file "$home/.config/kxkbrc"
+    printf '[Keyboard]\nNumLock=0\nRepeatDelay=300\n' | put_file "$home/.config/kcminputrc"
+    printf '[KDE Keyboard Layout Switcher]\n%s=Meta+Alt+K,Meta+Alt+K,%s\nother=none,none,\n_k_friendly_name=x,y,z\n\n[kwin]\nOverview=Ctrl+F1,Meta+W,\n' "$next" "$next" |
+        put_file "$home/.config/kglobalshortcutsrc"
+    cp -a "$home/.config" /tmp/keyboard
+    new_session stopped
+    run "$session"; exits 0; says_not Removed
+    want cmp /tmp/keyboard/kcminputrc "$home/.config/kcminputrc"
+    want cmp /tmp/keyboard/kglobalshortcutsrc "$home/.config/kglobalshortcutsrc"
+    is "$(setting kxkbrc Layout Model)" pc104; is "$(setting kxkbrc Layout SwitchMode)" Window
+    is "$(setting kxkbrc Layout Options)" 'compose:ralt, caps:escape'
+    check "Other KDE keyboard settings stay"
+
+    # --- the end of a run in a session
+    new_home /home/tester/session
+    new_session running
+    run "$session"; exits 0
+    says "Fcitx5 is running"; says "Left Ctrl+Shift"; says "Super+Space"; says_not "Now log out"
+    says "run this script again, or log out and log in"
+    before 'iconChanged int32:0 flags:yes' "--key InputMethod $std"
+    want test -e /tmp/session/fcitx5
+    check "No login is asked for when Fcitx5 runs"
+
+    # --- Punto is installed
+    local addon=/usr/share/fcitx5/addon/punto.conf enabled
+    for enabled in true false; do
+        ready_home known
+        touch "$addon"; new_session running; /opt/session/addons "$enabled"
+        first=$(state "$home")
+        run "$session"; exits 0; says already
+        is "$(cat /tmp/session/fcitx5)" 4711; is "$(cat /tmp/session/log)" ''; want_not test -e /tmp/session/punto
+        still "$home" "$first"; is "$(backups)" ''
+        rm -rf "$home"
+    done
+    # A full run starts Fcitx5 again, but not the tray program that the user ended.
+    new_home /home/tester/known; new_session running
+    run "$session"; exits 0; want_not test -e /tmp/session/punto
+    rm -rf "$home"
+    check "Known Punto is left alone"
+
+    for enabled in running stopped; do
+        ready_home load
+        rm "$addon"; new_session "$enabled"; touch "$addon"
+        run "$session"; exits 0; says_not "Now log out"
+        want test -e /tmp/session/fcitx5; want_not grep -qx 4711 /tmp/session/fcitx5
+        is "$(grep -c '^systemd-run .* punto$' /tmp/session/log)" 1
+        selected_after "the reload"; is "$(backups)" ''
+        first=$(cat /tmp/session/fcitx5 2>/dev/null || true); run "$session"; exits 0; is "$(cat /tmp/session/fcitx5)" "$first"
+        rm -rf "$home"
+    done
+    # Without KWin of a Wayland session nothing is started again.
+    ready_home load; rm "$addon"; new_session running; touch "$addon"; rm /tmp/session/kwin
+    run "$session"; exits 0; says "log out and log in"; says "has not loaded"; is "$(cat /tmp/session/fcitx5)" 4711; is "$(cat /tmp/session/log)" ''
+    rm -rf "$home"
+    check "Punto works after another run - in a session of stubs"
+
+    new_home /home/tester/first; new_session stopped
+    run "$session"; exits 0; want test -e /tmp/session/punto; says_not "Now log out"
+    check "Punto installed before the script works at once - in a session of stubs"
+
+    ready_home cut; rm "$addon"; new_session running; touch "$addon" /tmp/session/interrupt
+    run "$session"; fails; want_not test -e /tmp/session/interrupt; selected_after "a signal"; is "$(backups)" ''; want_not test -e /tmp/session/punto
+    check "Interrupted reload leaves Fcitx5 selected"
+    rm "$addon"
 
     # --- kwinrc without the group, and an entry the user chose
     new_home /home/tester/nogroup
