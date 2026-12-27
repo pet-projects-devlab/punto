@@ -21,7 +21,7 @@ Punto never guesses or switches on its own.
 - Number to words: roubles or dollars (`$`); English words when the English layout is active. The decimal separator follows the system locale.
 - Program exceptions: Punto stays off in the programs you list. Add the current one from the tray menu (KDE) or the panel menu (GNOME).
 - The tray icon on KDE (blue when on, gray when off) or the icon in the GNOME panel turns Punto on and off and opens the settings.
-- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto**, and on
+- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu in the program **Fcitx 5 Configuration**), and on
   GNOME in the window that **Settings** in the menu of the panel icon opens.
 
 Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
@@ -40,7 +40,7 @@ and install them in one command from the folder that holds them:
 ```bash
 # Ubuntu 26.04
 sudo apt install ./fcitx5-punto_0.4.1-1+ubuntu26.04_amd64.deb ./punto_0.4.1-1+ubuntu26.04_amd64.deb
-# Debian 13
+# Debian 13 (packages come with the next release; until then build from source, see below)
 sudo apt install ./fcitx5-punto_0.4.1-1+debian13_amd64.deb ./punto_0.4.1-1+debian13_amd64.deb
 # Fedora
 sudo dnf install ./fcitx5-punto-0.4.1-1.fc45.x86_64.rpm ./punto-0.4.1-1.fc45.x86_64.rpm
