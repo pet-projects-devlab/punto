@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Tests of the setup scripts: every script runs in a clean container of its distribution, without a desktop session.
 #
-# Usage: setup/test.sh <ubuntu|fedora|opensuse|arch|manjaro|all>
+# Usage: setup/test.sh <ubuntu|debian|fedora|opensuse|arch|manjaro|all>
 #
 # Needs podman. Only the one script is copied to the home folder of the user `tester`, who has sudo without a password.
 # Every check prints "PASS: <scenario>" or "FAIL: <scenario>"; any FAIL makes the exit code non-zero. `all` tests the
 # distributions at the same time and keeps one log for each in build/setup-tests/.
 set -euo pipefail
 
-readonly DISTROS=(ubuntu fedora opensuse arch manjaro)
+readonly DISTROS=(ubuntu debian fedora opensuse arch manjaro)
 here=$(cd "$(dirname "$0")" && pwd)
 
 # ------------------------------------------------------------------------------------------------ outside: the containers
@@ -23,6 +23,7 @@ containerfile() {
     local user='RUN useradd -m tester && echo "tester ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester'
     case $1 in
         ubuntu) echo 'FROM docker.io/library/ubuntu:26.04' ;;
+        debian) echo 'FROM docker.io/library/debian:13' ;;
         fedora) echo 'FROM registry.fedoraproject.org/fedora:45' ;;
         opensuse) echo 'FROM registry.opensuse.org/opensuse/tumbleweed:latest' ;;
         arch) echo 'FROM docker.io/library/archlinux:latest' ;;
@@ -31,7 +32,7 @@ containerfile() {
     # A new day gets new packages, a second run on the same day uses the cache.
     echo 'ARG DAY'
     case $1 in
-        ubuntu)
+        ubuntu | debian)
             echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo libkf6config-bin systemd procps'
             # im-config logs with systemd-cat, which fails without the journal of a running system.
             echo 'RUN rm /usr/bin/systemd-cat'
@@ -99,21 +100,21 @@ as_tester() { sudo -u tester env -i "HOME=$home" LANG=C.UTF-8 PATH=/usr/bin:/bin
 ready_home() { # name
     local unit=.config/systemd/user/fcitx5-layout-osd.service
     new_home "/home/tester/$1"
-    cp -a /home/tester/.config /home/tester/.local "$home/"; [[ $distro != ubuntu ]] || cp -a /home/tester/.xinputrc "$home/"
+    cp -a /home/tester/.config /home/tester/.local "$home/"; [[ ! -e /home/tester/.xinputrc ]] || cp -a /home/tester/.xinputrc "$home/"
     ln -sfn "$home/$unit" "$home/.config/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service"
 }
 put_file() { as_tester mkdir -p "$(dirname "$1")" </dev/null; as_tester tee "$1" >/dev/null; }
 
 packages() {
     case $distro in
-        ubuntu) dpkg-query -W ;;
+        ubuntu | debian) dpkg-query -W ;;
         arch | manjaro) pacman -Q ;;
         *) rpm -qa | sort ;;
     esac
 }
 installed() {
     case $distro in
-        ubuntu) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
+        ubuntu | debian) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
         arch | manjaro) pacman -Q "$1" ;;
         *) rpm -q "$1" ;;
     esac
@@ -128,6 +129,20 @@ is() { [[ $1 == "$2" ]] || problem "\"$1\" instead of \"$2\""; }
 still() { # folder, its earlier state
     local now; now=$(state "$1")
     [[ $now == "$2" ]] || problem "changed in $1:"$'\n'"$(diff <(echo "$2") <(echo "$now") | head -n 8)"
+}
+
+# A session start of Debian with the real files of im-config, for the user of $home: prints the input method variables of the session and
+# "fcitx5 -d" when im-config starts it. An X session starts under "set -e".
+im_config_session() { # wayland or x11
+    rm -f /tmp/im-config-starts
+    as_tester "XDG_SESSION_TYPE=$1" sh -e -c 'STARTUP=/bin/true
+case $XDG_SESSION_TYPE in
+    wayland) set +e; . /etc/profile.d/im-config_wayland.sh; STARTUP="env IM_CONFIG_CHECK_ENV=1 im-launch true" ;;
+    *) . /etc/X11/Xsession.d/70im-config_launch ;;
+esac
+env | grep -E "^(XMODIFIERS|[A-Z]+_IM_MODULE)=." | sort || true
+$STARTUP' 2>&1
+    cat /tmp/im-config-starts 2>/dev/null || true
 }
 
 stub() { printf '#!/bin/sh\n%s\n' "$2" >"$1"; chmod 755 "$1"; } # file, commands
@@ -210,9 +225,10 @@ os_release() { # sed commands: a changed copy of the original file
 
 inside() {
     distro=$1 script=fcitx5-setup-$1.sh failed=0
-    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected run_command
+    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected run_command change
     case $distro in
         ubuntu) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Ubuntu 26.04' ;;
+        debian) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Debian 13' ;;
         fedora) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool dbus-tools' expected='Fedora' ;;
         opensuse) list='fcitx5 fcitx5-qt6 fcitx5-gtk3 fcitx5-gtk4 fcitx5-configtool dbus-1-tools' expected='openSUSE Tumbleweed' ;;
         arch) list='fcitx5 fcitx5-qt fcitx5-gtk fcitx5-configtool' expected='Arch Linux' ;;
@@ -231,6 +247,12 @@ inside() {
     if [[ $distro == ubuntu ]]; then
         os_release 's/^VERSION_ID=.*/VERSION_ID="24.04"/'; run; nothing_done; says "$expected"
     fi
+    if [[ $distro == debian ]]; then
+        # Debian testing has no VERSION_ID.
+        for change in 's/^VERSION_ID=.*/VERSION_ID="12"/' 's/^VERSION_ID=.*/VERSION_ID="14"/' '/^VERSION_ID=/d'; do
+            os_release "$change"; run; nothing_done; says "$expected"
+        done
+    fi
     if [[ $distro == opensuse ]]; then
         os_release 's/^ID=.*/ID="opensuse-leap"/'; run; nothing_done; says "$expected"
     fi
@@ -247,9 +269,29 @@ inside() {
     done
     check "System without Plasma 6 is refused"
 
-    # sudo that refuses everything stands for a package manager that fails.
+    if [[ $distro == debian ]]; then
+        # The real sudo: it knows without a password that this user has no rights, then it wants a password where no terminal is, then it is missing.
+        useradd -m visitor; home=/home/visitor
+        cp "/home/tester/$script" "$home/"; home_before=$(state "$home")
+        for change in 'no rights' 'no terminal' 'no sudo'; do
+            rm -f /etc/sudoers.d/visitor
+            case $change in
+                'no rights') echo 'Defaults:visitor !authenticate' >/etc/sudoers.d/visitor ;;
+                'no sudo') mv /usr/bin/sudo /root/ ;;
+            esac
+            code=0
+            (cd / && timeout 30 runuser -u visitor -- env -i "HOME=$home" LANG=C.UTF-8 PATH=/usr/bin:/bin bash "$home/$script") >/tmp/out 2>&1 </dev/null || code=$?
+            [[ $change != 'no sudo' ]] || mv /root/sudo /usr/bin/
+            [[ $code -ne 124 ]] || problem "$change: the script waits for something"
+            nothing_done; says "usermod -aG sudo visitor"; says "root password"; says "log in again"
+        done
+        userdel -r visitor 2>/dev/null; home=/home/tester home_before=$(state /home/tester)
+        check "User without sudo rights is refused"
+    fi
+
+    # sudo that refuses every package command stands for a package manager that fails.
     mkdir -p /root/stub /opt/stub
-    stub /opt/stub/sudo 'exit 1'
+    stub /opt/stub/sudo '[ "$*" = true ]'
     echo '[Wayland]
 InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwinrc"
     before=$(state "$home")
@@ -325,6 +367,39 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
         check "Ubuntu selects Fcitx5 for X11"
     fi
 
+    if [[ $distro == debian ]]; then
+        local all_set='CLUTTER_IM_MODULE=xim GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx SDL_IM_MODULE=fcitx XMODIFIERS=@im=fcitx'
+        mv /usr/bin/fcitx5 /root/fcitx5
+        stub /usr/bin/fcitx5 'echo "fcitx5 $*" >>/tmp/im-config-starts'
+        # Without a file im-config acts on Wayland too, so the next lines can see what the script changes.
+        new_home /home/tester/no-choice
+        is "$(im_config_session wayland | xargs)" "$all_set fcitx5 -d"
+        home=/home/tester
+        is "$(im_config_session wayland)" ''
+        check "Debian sets no variables on Wayland"
+
+        is "$(im_config_session x11 | xargs)" "$all_set fcitx5 -d"
+        for change in 'by hand' generated link; do
+            new_home /home/tester/other-im
+            case $change in
+                'by hand') echo 'run_im ibus' | put_file "$home/.xinputrc" ;;
+                generated) as_tester im-config -n fcitx5 >/dev/null 2>&1 || true ;;
+                link) echo 'run_im ibus' | put_file "$home/dotfiles/xinputrc"; as_tester ln -s dotfiles/xinputrc "$home/.xinputrc" ;;
+            esac
+            want grep -q '^run_im ' "$home/.xinputrc"
+            cp -L "$home/.xinputrc" /tmp/changed
+            run "$quick"; exits 0
+            want cmp "$home/.xinputrc" /home/tester/.xinputrc
+            want cmp /tmp/changed "$(backups)/.xinputrc"
+            if [[ $change == link ]]; then want cmp /tmp/changed "$home/dotfiles/xinputrc"; want_not test -L "$home/.xinputrc"; fi
+            first=$(state "$home"); run "$quick"; exits 0; says already; still "$home" "$first"
+            rm -rf "$home"
+        done
+        home=/home/tester
+        mv /root/fcitx5 /usr/bin/fcitx5
+        check "Debian selects Fcitx5 for X11"
+    fi
+
     # --- the second run, also after Fcitx5 rewrote its files with comments, defaults and other empty values
     first=$(state "$home")
     run; exits 0; says "already"
@@ -338,7 +413,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     check "Second run changes nothing"
 
     # --- a setting that was changed is found and put back, the old file is in the backup
-    local change file
+    local file
     for change in 'fcitx5/config:s/Super+space/Alt+space/' 'fcitx5/config:s/^EnumerateGroupForwardKeys=$/[Hotkey\/EnumerateGroupForwardKeys]\n0=Super+space/' \
         'fcitx5/config:/^EnumerateGroupForwardKeys=$/d' 'fcitx5/config:s/ShareInputState=All/ShareInputState=No/' \
         'fcitx5/profile:s/keyboard-ru/keyboard-by/' 'fcitx5/profile:/Items\/1/,/Layout/d' 'kxkbrc:s/^LayoutList=us/LayoutList=us,ru/' \
@@ -462,7 +537,7 @@ EOF
     # --- the end of a run in a session
     new_home /home/tester/session
     new_session running
-    run "$session"; exits 0
+    run "$session" XDG_SESSION_TYPE=wayland; exits 0
     says "Fcitx5 is running"; says "Left Ctrl+Shift"; says "Super+Space"; says_not "log in again"
     says "run this script again, or log out and log in"
     before 'iconChanged int32:0 flags:yes' "--key InputMethod $std"
@@ -533,6 +608,21 @@ EOF
     run XDG_SESSION_TYPE=wayland QT_IM_MODULE=ibus; exits 0; says QT_IM_MODULE; says_not GTK_IM_MODULE
     run XDG_SESSION_TYPE=wayland; exits 0; says_not IM_MODULE
     check "Input method variables are reported"
+
+    if [[ $distro == debian ]]; then
+        new_home /home/tester/variables; new_session stopped
+        run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
+        says "im-config sets"; says "Fcitx5 is running"
+        [[ $(sed -n '/Writing the settings/,$p' /tmp/out) == *"log in again"* ]] || problem "no new login is asked for after the file was written"
+        first=$(state "$home")
+        run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
+        says already; says "im-config sets"; says "log in again"; still "$home" "$first"
+        # On X11 im-config is right to set them.
+        rm "$home/.xinputrc"
+        run "$session" XDG_SESSION_TYPE=x11 QT_IM_MODULE=fcitx; exits 0; says_not "im-config sets"
+        home=/home/tester
+        check "Variables of im-config are explained"
+    fi
 
     if [[ $distro == fedora ]]; then
         run; says_not "tested on"
