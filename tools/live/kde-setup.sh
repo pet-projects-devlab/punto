@@ -76,7 +76,9 @@ cp /usr/share/icons/hicolor/48x48/apps/*.png ~/.local/share/icons/hicolor/48x48/
 systemctl --user restart plasma-plasmashell; sleep 6; pgrep -x plasmashell >/dev/null'
         on_vm "$in_session
 options=$options variant=$1"'
-layout() { kwriteconfig6 --notify --file kxkbrc --group Layout --key "$1" "$2"; }
+# The signal is for KWin 6.3, which does not watch the file; the settings window sends it too.
+layout() { kwriteconfig6 --notify --file kxkbrc --group Layout --key "$1" "$2"
+dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig; }
 layout Use true; layout ResetOldOptions true; layout LayoutList us,ru; layout Options "$options"; sleep 2
 switcher="KDE Keyboard Layout Switcher"
 keys() { # name, number of the keys
