@@ -21,7 +21,7 @@ Punto never guesses or switches on its own.
 - Number to words: roubles or dollars (`$`); English words when the English layout is active. The decimal separator follows the system locale.
 - Program exceptions: Punto stays off in the programs you list. Add the current one from the tray menu (KDE) or the panel menu (GNOME).
 - The tray icon on KDE (blue when on, gray when off) or the icon in the GNOME panel turns Punto on and off and opens the settings.
-- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu in the program **Fcitx 5 Configuration**), and on
+- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu and Debian in the program **Fcitx 5 Configuration**), and on
   GNOME in the window that **Settings** in the menu of the panel icon opens.
 
 Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
@@ -95,8 +95,8 @@ Input methods and hotkeys that you had set in Fcitx5 are replaced; the old setti
 On Debian two things are different:
 
 - When a root password was set in the Debian installer, your user may not use `sudo`, and the script stops before it changes anything. Give your user the
-  rights with this command, which asks for the root password, with your login name in place of `NAME`. Then restart the computer, because a new login alone may keep the old
-  rights, and run the script again.
+  rights with this command, which asks for the root password, with your login name in place of `NAME`. Then restart the computer, because a new
+  login alone may keep the old rights, and run the script again.
 
   ```bash
   su - -c "apt-get install -y sudo && usermod -aG sudo NAME"
@@ -117,7 +117,8 @@ when KDE has only one layout. Fcitx5 also ignores the keys when they are held lo
 - In windows: **System Settings → Keyboard → Configure Switching…**, under **Legacy Shortcuts** clear **Change layout**, **Apply**. Then start
   the program **Fcitx 5 Configuration** and open its **Global Options**: click the button of **Toggle Input Method** and press Left Ctrl, then
   Left Shift; add a second entry with **+** and press them in the other order; remove Left Shift from **Temporarily Toggle Input Method**; set
-  the time limit for modifier key shortcuts to 600; **Apply**.
+  the time limit for modifier key shortcuts to 600; **Apply**. On Debian the first is named **Trigger Input Method**, the second **Temporally switch between
+  first and current Input Method**.
 - By command. The first line shows the KDE options: when there are others than those with `grp:`, write them into the second line.
 
   ```bash
