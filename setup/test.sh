@@ -618,7 +618,7 @@ EOF
         run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
         says already; says "im-config sets"; says "log in again"; still "$home" "$first"
         # On X11 im-config is right to set them.
-        rm "$home/.xinputrc"
+        rm -f "$home/.xinputrc"
         run "$session" XDG_SESSION_TYPE=x11 QT_IM_MODULE=fcitx; exits 0; says_not "im-config sets"
         home=/home/tester
         check "Variables of im-config are explained"
