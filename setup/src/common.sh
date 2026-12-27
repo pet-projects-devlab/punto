@@ -228,6 +228,9 @@ clear_in_file() { # name
     kwriteconfig6 --file kglobalshortcutsrc --group "$SWITCHER" --key "$1" "none,${BASH_REMATCH[3]}${BASH_REMATCH[5]}" || true
 }
 
+# The keys as a person writes them. A shortcut of modifiers alone has a "+" at its end.
+readable_keys() { sed -E 's/\\,/,/g; s/([A-Za-z])\+(\t|$)/\1\2/g; s/\t/, /g' <<<"$1"; }
+
 clear_shortcuts() {
     local name names keys
     mapfile -t names < <(shortcut_names)
@@ -235,11 +238,11 @@ clear_shortcuts() {
         keys=$(changed_keys "$name") || continue
         backup "$CFG/kglobalshortcutsrc"
         clear_over_bus "$name" || clear_in_file "$name"
-        keys=${keys//$'\t'/, }
+        keys=$(readable_keys "$keys")
         if shortcut_unchanged "$name"; then
-            echo "Removed the KDE shortcut \"$name\": ${keys//\\,/,}"
+            echo "Removed the KDE shortcut \"$name\": $keys"
         else
-            warn "the KDE shortcut \"$name\" (${keys//\\,/,}) was not removed. Clear it in System Settings -> Keyboard."
+            warn "the KDE shortcut \"$name\" ($keys) was not removed. Clear it in System Settings -> Keyboard."
         fi
     done
 }

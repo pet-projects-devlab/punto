@@ -52,12 +52,13 @@ sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.
 
 On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release).
 
-Then log out and in again. (In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma started keeps running, without Punto.)
-Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the next section sets that up.
+Then run the setup script of the next section, which also loads Punto into a running Wayland session, or log out and in again. Fcitx5
+must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
 
 #### Setting up Fcitx5 with a script
 
-If Fcitx5 is not set up yet, a script from the folder [setup](setup) does it. Take the one for your distribution:
+A script from the folder [setup](setup) sets up Fcitx5 for Punto. You can run it before or after you install Punto. Take the one for
+your distribution:
 
 | Script | For | Checked with |
 |---|---|---|
@@ -73,18 +74,79 @@ Run it in the Plasma session as your normal user, in the folder that holds it, f
 bash fcitx5-setup-ubuntu.sh
 ```
 
-Then log out and in again. The script
+In a Wayland session everything works right after it; the script says when a new login is needed, as for the X11 session of Ubuntu.
+Programs that were open during the run may need a restart. The script
 
 - installs Fcitx5 with the package manager of the distribution (only this step asks for `sudo`);
 - selects Fcitx5 as the virtual keyboard of Plasma and puts the US and Russian layouts into one group; Fcitx5 switches the layouts
   from now on, so English (US) stays as the only layout in the KDE settings;
-- sets **Super+Space** and **Ctrl+Space** to switch the layout, one layout for all windows;
-- shows a flag in the tray, and the layout name in the screen centre when the layout changes.
+- removes what KDE itself uses to switch layouts, the options such as "Ctrl+Shift" and the shortcuts you had changed, and names what it
+  removed;
+- sets **Left Ctrl+Left Shift** (in either order) and **Super+Space** to switch the layout, one layout for all windows;
+- shows a flag in the tray, and the layout name in the screen centre when the layout changes;
+- starts Fcitx5 again and starts the tray program of Punto when Punto is installed but not loaded yet.
 
 Files that have to change are copied to `~/.config/fcitx5-setup-backup-<date>-<time>/` first; to go back, copy them from there. A
 second run changes nothing when everything is in place. The scripts do not install Punto, do not upgrade the system (on Arch and
 Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
 Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
+
+#### Troubleshooting
+
+The script repairs all four problems; run it again after you installed Punto or changed the keyboard settings. By hand:
+
+**Left Ctrl+Shift does not switch the layout.** Either Fcitx5 has another hotkey (the first version of the script set only Super+Space
+and Ctrl+Space), or the KDE keyboard settings still have a switch option such as "Ctrl+Shift": then Fcitx5 never sees the second key, even
+when KDE has only one layout. Fcitx5 also ignores the keys when they are held longer than its time limit, 250 ms by default.
+
+- In windows: **System Settings → Keyboard → Key Bindings → Switching to another layout**, clear every entry, **Apply**. Then **System
+  Settings → Input Method → Configure global options**: under **Toggle Input Method** add Left Ctrl+Left Shift twice, pressed once in each
+  order, clear **Temporarily Toggle Input Method**, set the time limit for modifier key shortcuts to 600, **Apply**.
+- By command. The first line shows the KDE options: when there are others than those with `grp:`, write them into the second line.
+
+  ```bash
+  kreadconfig6 --file kxkbrc --group Layout --key Options
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key Options ""
+  kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 0 Control+Shift_L
+  kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 1 Shift+Control_L
+  kwriteconfig6 --file fcitx5/config --group Hotkey --key ModifierOnlyKeyTimeout 600
+  busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig
+  ```
+
+The keys count when they are released, so a quick Ctrl+Shift+mouse click switches the layout too. Only the side of the key that is pressed
+second counts: Left Ctrl, then the right Shift does not switch.
+
+**The layout switches twice, or Russian letters appear while the tray shows the US flag.** KDE still has two layouts and a switch of its own, so KDE
+and Fcitx5 both switch.
+
+- In windows: **System Settings → Keyboard → Layouts**, leave only English (US); clear the switch options as above, and under **Shortcuts** the
+  one for changing the layout if you had set it; **Apply**.
+- By command (for the options see above):
+
+  ```bash
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key LayoutList us
+  busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" \
+    4 "KDE Keyboard Layout Switcher" "Switch to Next Keyboard Layout" "Keyboard Layout Switcher" "Switch to Next Keyboard Layout" 0
+  ```
+
+**An empty place in the tray instead of the flag.** Plasma looks up the icon folders when it starts. If `~/.local/share/icons/hicolor` was there
+already, made by another program, Plasma does not notice the flags that were added later. Log out and in, or run
+`systemctl --user restart plasma-plasmashell`; the panel disappears for a moment.
+
+**Punto does not start after the installation, or its icon is grey.** The packages start Punto only at the next login, and a running Fcitx5 does not
+look for new addons; a grey icon means that Fcitx5 runs without Punto. In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma
+started keeps running.
+
+- In windows: log out and in. Without a new login: **System Settings → Virtual Keyboard**, choose **None**, **Apply**, then **Fcitx 5**,
+  **Apply**, and start Punto from the application menu.
+- By command:
+
+  ```bash
+  entry=$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)
+  kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod ""; sleep 3
+  kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod "$entry"
+  systemd-run --user --collect punto
+  ```
 
 ### GNOME (Ubuntu 26.04)
 
@@ -181,7 +243,7 @@ bash setup/fcitx5-setup-arch.sh
 bash setup/fcitx5-setup-manjaro.sh
 ```
 
-4\. Log out and in again. The icon of Punto is in the tray, and **Pause** converts the last word.
+4\. When the script asks for it, log out and in again. The icon of Punto is in the tray, and **Pause** converts the last word.
 
 To remove Punto, run this in the folder `punto`, then log out and in again. Fcitx5 and its settings stay.
 

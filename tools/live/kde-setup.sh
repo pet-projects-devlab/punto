@@ -83,10 +83,12 @@ keys() { # name, number of the keys
         "Keyboard Layout Switcher" "$1" 1 4 "$2" 0 0 0
 }
 if [ "$variant" = shortcut ]; then
-    russian=$(busctl --user --auto-start=no --json=short call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel allActionsForComponent as 4 \
-        "$switcher" "" "" "" | grep -o "Switch keyboard layout to Russian" | head -n 1)
-    [ -n "$russian" ] || { echo "KWin has no shortcut for the Russian layout" >&2; exit 1; }
-    keys "Switch to Next Keyboard Layout" $((0x06000000)); keys "$russian" $((0x18000052)); sleep 2      # Ctrl+Shift, Meta+Alt+R
+    # The one of a layout does not exist before it is set; the settings window registers it. KWin takes it over with the layouts.
+    russian="Switch keyboard layout to Russian"
+    busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$switcher" "$russian" \
+        "Keyboard Layout Switcher" "$russian"
+    keys "Switch to Next Keyboard Layout" $((0x06000000)); keys "$russian" $((0x18000039))      # Ctrl+Shift, Meta+Alt+9
+    layout LayoutList us; layout LayoutList us,ru; sleep 2
 fi
 echo "KWin: $(busctl --user --auto-start=no --json=short call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList)"
 echo "options: $(kreadconfig6 --file kxkbrc --group Layout --key Options)"

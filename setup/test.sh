@@ -404,7 +404,7 @@ EOF
 [KDE Keyboard Layout Switcher]
 Switch keyboard layout to Русская=Ctrl+\\,,none,Switch keyboard layout to Русская
 Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,Switch to Last-Used Keyboard Layout
-Switch to Next Keyboard Layout=Ctrl+Shift\tMeta+Space,Meta+Alt+K,Switch to Next Keyboard Layout
+Switch to Next Keyboard Layout=Ctrl+Shift+\tMeta+Space\tCtrl++,Meta+Alt+K,Switch to Next Keyboard Layout
 _k_friendly_name=Keyboard Layout Switcher
 
 [kwin]
@@ -423,7 +423,7 @@ EOF
             for list in "$next" "$russian"; do
                 [[ $(setting kglobalshortcutsrc 'KDE Keyboard Layout Switcher' "$list") == none,* ]] || problem "$shortcuts: $list is not none"
             done
-            says "Removed the KDE shortcut \"$next\": Ctrl+Shift, Meta+Space"
+            says "Removed the KDE shortcut \"$next\": Ctrl+Shift, Meta+Space, Ctrl++"
             says "Removed the KDE shortcut \"$russian\": Ctrl+,"
             first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
         fi
