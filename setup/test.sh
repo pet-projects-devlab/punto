@@ -283,7 +283,7 @@ inside() {
             (cd / && timeout 30 runuser -u visitor -- env -i "HOME=$home" LANG=C.UTF-8 PATH=/usr/bin:/bin bash "$home/$script") >/tmp/out 2>&1 </dev/null || code=$?
             [[ $change != 'no sudo' ]] || mv /root/sudo /usr/bin/
             [[ $code -ne 124 ]] || problem "$change: the script waits for something"
-            nothing_done; says "usermod -aG sudo visitor"; says "root password"; says "log in again"
+            nothing_done; says "usermod -aG sudo visitor"; says "root password"; says "restart the computer"
         done
         userdel -r visitor 2>/dev/null; home=/home/tester home_before=$(state /home/tester)
         check "User without sudo rights is refused"
