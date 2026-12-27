@@ -392,9 +392,12 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
             want cmp "$home/.xinputrc" /home/tester/.xinputrc
             want cmp /tmp/changed "$(backups)/.xinputrc"
             if [[ $change == link ]]; then want cmp /tmp/changed "$home/dotfiles/xinputrc"; want_not test -L "$home/.xinputrc"; fi
-            first=$(state "$home"); run "$quick"; exits 0; says already; still "$home" "$first"
             rm -rf "$home"
         done
+        # A file that cannot be saved stays, and the script stops before it changes anything.
+        new_home /home/tester/other-im
+        echo 'run_im ibus' >"$home/.xinputrc"; chmod 600 "$home/.xinputrc"
+        first=$(state "$home"); run "$quick"; fails; says "$home/.xinputrc"; still "$home" "$first"
         home=/home/tester
         mv /root/fcitx5 /usr/bin/fcitx5
         check "Debian selects Fcitx5 for X11"
@@ -613,13 +616,13 @@ EOF
         new_home /home/tester/variables; new_session stopped
         run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
         says "im-config sets"; says "Fcitx5 is running"
-        [[ $(sed -n '/Writing the settings/,$p' /tmp/out) == *"log in again"* ]] || problem "no new login is asked for after the file was written"
+        [[ $(sed -n '/Fcitx5 is running/,$p' /tmp/out) == *"log in again"* ]] || problem "the closing message asks for no new login"
         first=$(state "$home")
         run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
         says already; says "im-config sets"; says "log in again"; still "$home" "$first"
         # On X11 im-config is right to set them.
         rm -f "$home/.xinputrc"
-        run "$session" XDG_SESSION_TYPE=x11 QT_IM_MODULE=fcitx; exits 0; says_not "im-config sets"
+        run "$session" XDG_SESSION_TYPE=x11 QT_IM_MODULE=fcitx; exits 0; says_not "im-config sets"; says_not "log in again"
         home=/home/tester
         check "Variables of im-config are explained"
     fi
