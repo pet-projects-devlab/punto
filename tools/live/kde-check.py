@@ -2,7 +2,8 @@
 """Runs in the Plasma session of the machine under test; started by kde-setup.sh.
 
 kde-check.py part...
-  session   one Fcitx5 process, started by KWin on Wayland, with the group keyboard-us, keyboard-ru
+  session   one Fcitx5 process, started by KWin on Wayland, with the group keyboard-us, keyboard-ru; a Wayland session has no input
+            method variables
   state     KDE does not switch layouts: KWin has only the layout us, no grp: option, no changed shortcut of the layout switcher
   flags     the tray item of Fcitx5 names the flag of both layouts, each with a screenshot flag-LAYOUT: only that one shows
             whether Plasma found the icon
@@ -28,6 +29,7 @@ COUNT = 10
 SHOTS = pathlib.Path.home() / 'shots'
 NAMES = {'keyboard-us': 'punto-flag-us', 'keyboard-ru': 'punto-flag-ru'}
 KDE_SWITCHER = 'KDE Keyboard Layout Switcher'
+VARIABLES = ('GTK_IM_MODULE', 'QT_IM_MODULE', 'XMODIFIERS', 'CLUTTER_IM_MODULE', 'SDL_IM_MODULE')
 UNSAVED = pathlib.Path.home() / 'punto-unsaved.txt'
 failures = 0
 
@@ -152,6 +154,8 @@ def session():
     names = [item[0] for item in items[1]]
     if names != ['keyboard-us', 'keyboard-ru']:
         problems.append(f'group {group[0]!r} has {names}')
+    if os.environ.get('XDG_SESSION_TYPE') == 'wayland':
+        problems += [f'{name}={os.environ[name]} is set' for name in VARIABLES if os.environ.get(name)]
     report('Fcitx5 runs after login', int(not problems), 1, problems)
 
 

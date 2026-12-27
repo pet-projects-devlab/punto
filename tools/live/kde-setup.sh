@@ -5,7 +5,7 @@
 # PUNTO_KDE_SSH is the command that reaches the machine, e.g. "ssh user@vm". Needed there: sudo without password,
 # automatic login to Plasma, Kate, Spectacle, python3-evdev and a user that may write to /dev/uinput.
 #
-# Usage, from the checkout root; DISTRO is ubuntu, fedora, opensuse, arch or manjaro:
+# Usage, from the checkout root; DISTRO is ubuntu, debian, fedora, opensuse, arch or manjaro:
 #   tools/live/kde-setup.sh DISTRO byhand VARIANT [folder]  a system where KDE switches layouts: US and Russian with the option
 #                                                 ctrl_shift, lctrl_lshift or alt_shift, or with shortcuts (shortcut). "folder" makes an
 #                                                 icon folder of another program and starts plasmashell again, so Plasma misses new icons
@@ -13,7 +13,8 @@
 #   tools/live/kde-setup.sh DISTRO again [punto]  run it a second time: the same Fcitx5 process, no new backup folder; with "punto", after
 #                                                 the packages were installed: a new Fcitx5 process, no new backup folder
 #   tools/live/kde-setup.sh DISTRO login          log out and in
-#   tools/live/kde-setup.sh ubuntu x11            install the Plasma X11 session, use it for the automatic login (SDDM), log in again
+#   tools/live/kde-setup.sh DISTRO x11            use the Plasma X11 session for the automatic login (SDDM), log in again; on ubuntu, where it
+#                                                 is a package of its own, and on debian
 #   tools/live/kde-setup.sh DISTRO logins [N]     N times (10) log out and in, each time with the check "session"
 #   tools/live/kde-setup.sh DISTRO punto FILE...  install the packages of Punto; then log in again
 #   tools/live/kde-setup.sh DISTRO check [part...]  parts of kde-check.py, which lists them (default: session hotkeys convert)
@@ -115,7 +116,8 @@ echo "FAIL: $name, before: $before"; ls -d ~/.config/fcitx5-setup-backup-*; exit
         ;;
     login) login ;;
     x11)
-        on_vm 'sudo apt-get install -y plasma-session-x11 && ls /usr/share/xsessions
+        [ "$distro" != ubuntu ] || on_vm 'sudo apt-get install -y plasma-session-x11'
+        on_vm 'ls /usr/share/xsessions
 printf "[Autologin]\nSession=plasmax11\n" | sudo tee /etc/sddm.conf.d/zzz-x11.conf >/dev/null'
         login
         on_vm "$in_session"'
@@ -134,7 +136,7 @@ echo "session: $XDG_SESSION_TYPE"; [ "$XDG_SESSION_TYPE" = x11 ]'
         on_vm 'rm -rf ~/punto-packages; mkdir ~/punto-packages'
         for file in "$@"; do on_vm "cat >~/punto-packages/$(basename "$file")" <"$file"; done
         case $distro in
-            ubuntu) on_vm 'sudo apt-get install -y ~/punto-packages/*.deb' ;;
+            ubuntu | debian) on_vm 'sudo apt-get install -y ~/punto-packages/*.deb' ;;
             fedora) on_vm 'sudo dnf install -y ~/punto-packages/*.rpm' ;;
             opensuse) on_vm 'sudo zypper --non-interactive install --allow-unsigned-rpm ~/punto-packages/*.rpm' ;;
             *) on_vm 'sudo pacman -U --noconfirm ~/punto-packages/*.pkg.tar.zst' ;;
