@@ -40,6 +40,8 @@ and install them in one command from the folder that holds them:
 ```bash
 # Ubuntu 26.04
 sudo apt install ./fcitx5-punto_0.4.1-1+ubuntu26.04_amd64.deb ./punto_0.4.1-1+ubuntu26.04_amd64.deb
+# Debian 13
+sudo apt install ./fcitx5-punto_0.4.1-1+debian13_amd64.deb ./punto_0.4.1-1+debian13_amd64.deb
 # Fedora
 sudo dnf install ./fcitx5-punto-0.4.1-1.fc45.x86_64.rpm ./punto-0.4.1-1.fc45.x86_64.rpm
 # openSUSE
@@ -48,7 +50,7 @@ sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.1-1.x86_64.rpm ./pun
 sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
-On Ubuntu the packages are for 26.04 only (`lsb_release -rs` prints your release).
+On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release).
 
 Then log out and in again. (In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma started keeps running, without Punto.)
 Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the next section sets that up.
@@ -139,7 +141,7 @@ user, in this order.
 1\. Install what the build needs:
 
 ```bash
-# Ubuntu 26.04
+# Ubuntu 26.04 and Debian 13
 sudo apt update
 sudo apt install git cmake ninja-build g++ gettext libfcitx5core-dev libfcitx5config-dev libfcitx5utils-dev fcitx5-modules-dev qt6-base-dev
 # Fedora 45
@@ -267,8 +269,8 @@ The GNOME parts are off by default: `-DPUNTO_IBUS=ON` builds the IBus engine (IB
 tests), `-DPUNTO_GNOME=ON` installs the extension and the setup command (`gjs` for the tests). `-DPUNTO_FCITX5=OFF` leaves the
 Fcitx5 addon out.
 
-`tools/package/build.sh <ubuntu|ubuntu-gnome|fedora|opensuse|arch|all>` builds the packages in podman containers;
-`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages. `ubuntu` and `ubuntu-gnome` are for Ubuntu 26.04.
+`tools/package/build.sh <ubuntu|ubuntu-gnome|debian|fedora|opensuse|arch|all>` builds the packages in podman containers;
+`ubuntu-gnome` gives `punto-gnome`, the others the two KDE packages. `ubuntu` and `ubuntu-gnome` are for Ubuntu 26.04, `debian` for Debian 13.
 
 ## License
 

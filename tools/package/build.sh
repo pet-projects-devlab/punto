@@ -2,8 +2,8 @@
 # Build and check the packages of Punto in podman containers: fcitx5-punto (the Fcitx5 addon) and punto (the
 # tray program) for a distribution, or punto-gnome (everything for GNOME) for Ubuntu.
 #
-# Usage: tools/package/build.sh <ubuntu|ubuntu-gnome|fedora|opensuse|arch|all>
-# ubuntu and ubuntu-gnome are Ubuntu 26.04.
+# Usage: tools/package/build.sh <ubuntu|ubuntu-gnome|debian|fedora|opensuse|arch|all>
+# ubuntu and ubuntu-gnome are Ubuntu 26.04, debian is Debian 13.
 #
 # Runs on a Linux host with git and podman, from a git checkout. The packages are built from HEAD
 # (uncommitted changes are not packaged) in one run and checked in clean containers of the same
@@ -12,7 +12,7 @@
 # "FAIL: <scenario>"; any failed step or check makes the script exit non-zero.
 set -euo pipefail
 
-readonly TARGETS=(ubuntu ubuntu-gnome fedora opensuse arch)
+readonly TARGETS=(ubuntu ubuntu-gnome debian fedora opensuse arch)
 # The KDE recipes and the source tarball have the name of the addon package.
 readonly PKGNAME=fcitx5-punto
 readonly TRAY_PKGNAME=punto
@@ -33,7 +33,7 @@ usage() {
 
 [[ $# -eq 1 ]] || usage
 case "$1" in
-    ubuntu | ubuntu-gnome | fedora | opensuse | arch) selected=("$1") ;;
+    ubuntu | ubuntu-gnome | debian | fedora | opensuse | arch) selected=("$1") ;;
     all) selected=("${TARGETS[@]}") ;;
     *) usage ;;
 esac
@@ -51,7 +51,7 @@ pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; }
 
 # Checks shared by the rpm targets, run in the build container after rpmbuild: the spec's %changelog
-# must name the project version, like debian/changelog for the Ubuntu targets. Both packages have it.
+# must name the project version, like debian/changelog for the Ubuntu and Debian targets. Both packages have it.
 readonly RPM_CHANGELOG_CHECK='
                 changelog=$(rpm -qp --changelog /work/out/'"$PKGNAME"'-*.rpm | head -1)
                 if [[ $changelog != *" - $V-1" ]]; then
@@ -110,13 +110,17 @@ configure_target() {
             pkg_version='pacman -Q "$1" | awk "{print \$2}" | sed -E "s/^(.*)-([^-]*)$/\1 \2/"'
             license_path='echo "/usr/share/licenses/$1/LICENSE"'
             ;;
-        ubuntu | ubuntu-gnome)
-            local release=26.04 recipe=debian
-            image=docker.io/library/ubuntu:$release
-            # The file names tell the Ubuntu release. "+" and not "~": GitHub replaces "~" in file names.
-            revision=1+ubuntu$release
+        ubuntu | ubuntu-gnome | debian)
+            local distribution=ubuntu release=26.04 recipe=debian changelog=debian
+            if [[ $1 == debian ]]; then
+                # The recipe is that of Ubuntu; only the changelog, which has the full version, is its own.
+                distribution=debian release=13 changelog=debian-13
+            fi
+            image=docker.io/library/$distribution:$release
+            # The file names tell the release of the distribution. "+" and not "~": GitHub replaces "~" in file names.
+            revision=1+$distribution$release
             if [[ $1 == ubuntu-gnome ]]; then
-                recipe=debian-gnome
+                recipe=debian-gnome changelog=debian-gnome
                 package_globs=("${GNOME_PKGNAME}_$version-${revision}_amd64.deb")
             else
                 package_globs=("${PKGNAME}_$version-${revision}_amd64.deb" "${TRAY_PKGNAME}_$version-${revision}_amd64.deb")
@@ -127,7 +131,7 @@ configure_target() {
                 apt-get install -y --no-install-recommends build-essential dpkg-dev
                 cd "$SRC"
                 cp -r packaging/'"$recipe"' debian
-                cp packaging/debian/copyright debian/
+                cp packaging/debian/copyright packaging/'"$changelog"'/changelog debian/
                 changelog_version=$(dpkg-parsechangelog -S Version)
                 if [[ $changelog_version != "$V-'"$revision"'" ]]; then
                     echo "debian/changelog has $changelog_version, the package version is $V-'"$revision"'" >&2
