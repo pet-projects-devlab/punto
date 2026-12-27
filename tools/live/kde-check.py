@@ -4,7 +4,8 @@
 kde-check.py part...
   session   one Fcitx5 process, started by KWin on Wayland, with the group keyboard-us, keyboard-ru
   state     KDE does not switch layouts: KWin has only the layout us, no grp: option, no changed shortcut of the layout switcher
-  flags     the tray item of Fcitx5 has the flag of both layouts, each with a screenshot flag-LAYOUT
+  flags     the tray item of Fcitx5 names the flag of both layouts, each with a screenshot flag-LAYOUT: only that one shows
+            whether Plasma found the icon
   hotkeys   10 times each hotkey in Kate: exactly one switch, the flag in the tray, the name in the screen centre; a
             screenshot after the first ones
   others    10 times each combination that must not switch, half of them in each layout
@@ -281,7 +282,7 @@ def flags(keyboard):
         good += shown
         notes += [] if shown else [f'{layout()}, icon {tray_icon()}']
         keyboard.chord('leftmeta', 'space')
-    report('Tray item has the flags', good, 2, notes)
+    report('Tray item names the flags (whether Plasma draws them: see the screenshots flag-*)', good, 2, notes)
     kate.close()
 
 

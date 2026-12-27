@@ -110,6 +110,7 @@ when KDE has only one layout. Fcitx5 also ignores the keys when they are held lo
   kwriteconfig6 --notify --file kxkbrc --group Layout --key Options ""
   kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 0 Control+Shift_L
   kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 1 Shift+Control_L
+  kwriteconfig6 --file fcitx5/config --group Hotkey/AltTriggerKeys --key 0 --delete ""
   kwriteconfig6 --file fcitx5/config --group Hotkey --key AltTriggerKeys ""
   kwriteconfig6 --file fcitx5/config --group Hotkey --key ModifierOnlyKeyTimeout 600
   busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig

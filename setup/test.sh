@@ -168,8 +168,9 @@ echo "dbus-send $* flags:$flags" >>/tmp/session/log'
     *setForeignShortcutKeys*)
         echo "busctl $*" >>/tmp/session/log
         [ "$(cat /tmp/session/shortcuts)" = follows ] || exit 0
-        entry=$(kreadconfig6 --file kglobalshortcutsrc --group "${10}" --key "${11}" | sed -E "s/^([^\\,]|\\\\.)*/none/")
-        /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "${10}" --key "${11}" "$entry" ;;
+        while [ "$1" != setForeignShortcutKeys ]; do shift; done
+        entry=$(kreadconfig6 --file kglobalshortcutsrc --group "$4" --key "$5" | sed -E "s/^([^\\,]|\\\\.)*/none/")
+        /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "$4" --key "$5" "$entry" ;;
     *) exit 1 ;;
 esac'
     stub /opt/session/kwriteconfig6 'echo "kwriteconfig6 $*" >>/tmp/session/log

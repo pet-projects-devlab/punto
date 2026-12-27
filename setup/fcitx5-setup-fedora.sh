@@ -154,10 +154,19 @@ write_files() {
 
 setting() { kreadconfig6 --file "$1" --group "$2" --key "$3"; } # file, group, key
 
+# The notification of KConfig once more. kwriteconfig6 sometimes ends before its own one is sent, mostly on a busy system, and KWin
+# then never learns of the change. A second one does no harm.
+announce() { # file, group, key
+    local bytes
+    read -ra bytes <<<"$(printf '%s' "$3" | od -An -v -tu1 | tr '\n' ' ')"
+    busctl --user emit "/$1" org.kde.kconfig.notify ConfigChanged 'a{saay}' 1 "$2" 1 "${#bytes[@]}" "${bytes[@]}" >/dev/null 2>&1 || true
+}
+
 write_setting() { # file, group, key, value; tells the running programs
     kwriteconfig6 --notify --file "$1" --group "$2" --key "$3" "$4" 2>/dev/null || true
     # without a session bus the notification may fail
     [ "$(setting "$1" "$2" "$3")" = "$4" ] || kwriteconfig6 --file "$1" --group "$2" --key "$3" "$4"
+    announce "$1" "$2" "$3"
 }
 
 # English (US) only: with a second KDE layout both KDE and Fcitx5 would switch.
@@ -223,7 +232,7 @@ shortcuts_differ() {
 
 # KWin holds the shortcuts in memory and writes the file, so the shortcut service has to change them.
 clear_over_bus() { # name
-    busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys 'asa(ai)' \
+    busctl --user --auto-start=no --timeout=3 call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys 'asa(ai)' \
         4 "$SWITCHER" "$1" 'Keyboard Layout Switcher' "$1" 0 >/dev/null 2>&1 &&
         wait_for 3 shortcut_unchanged "$1"
 }
@@ -274,7 +283,9 @@ stop_fcitx() {
 }
 start_fcitx() {
     select_entry "$ENTRY"
-    if kwin_runs; then wait_for 10 fcitx_runs || true; fi
+    if kwin_runs && wait_for 10 fcitx_runs && [ -e "$PUNTO_ADDON" ]; then
+        wait_for 5 punto_known || true      # the process runs some time before it answers
+    fi
     start_service
 }
 fcitx_stopped() { ! fcitx_runs; }
@@ -293,6 +304,8 @@ wait_for() { # seconds, command with its arguments
     return 1
 }
 
+LOAD_PUNTO=false    # Punto is installed, but the Fcitx5 that ran before the script did not know it
+
 # However the script ends after the installation, Fcitx5 is selected: without it there is no Russian layout.
 finish() {
     local status=$?
@@ -302,6 +315,7 @@ finish() {
         select_entry "$ENTRY" || true
         start_service
         printf '\nError: the script stopped before the end. Fcitx5 is selected as the input method; run the script again.\n' >&2 || true
+        ! "$LOAD_PUNTO" || printf 'If the icon of Punto is not in the tray then, start Punto from the application menu.\n' >&2 || true
         [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
     fi
     rm -rf "$STAGE"
@@ -319,7 +333,8 @@ refresh_icons() {
 # Whether Punto is enabled in the running Fcitx5: "true", "false", or nothing when that Fcitx5 does not know Punto.
 # An addon in the answer is ["punto","name","comment",category,configurable,enabled,...].
 punto_state() {
-    busctl --user --auto-start=no --json=short call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 GetAddonsV2 2>/dev/null |
+    busctl --user --auto-start=no --timeout=3 --json=short call org.fcitx.Fcitx5 /controller \
+        org.fcitx.Fcitx.Controller1 GetAddonsV2 2>/dev/null |
         sed -nE 's/.*\["punto",("([^"\]|\\.)*",){2}[0-9]+,(true|false),(true|false).*/\4/p' || true
 }
 punto_known() { [ -n "$(punto_state)" ]; }
@@ -335,8 +350,8 @@ reload_fcitx() {
 
 # Only after Fcitx5 loaded Punto for the first time: the program turns Punto on, also when the user had ended it.
 start_punto() {
-    kwin_runs && command -v punto >/dev/null && wait_for 5 punto_known || return 0
-    [ "$(punto_state)" = true ] && ! pgrep -u "$(id -u)" -x punto >/dev/null || return 0
+    kwin_runs && command -v punto >/dev/null && [ "$(punto_state)" = true ] || return 0
+    ! pgrep -u "$(id -u)" -x punto >/dev/null || return 0
     systemd-run --user --quiet --collect punto 2>/dev/null || warn "the tray program did not start. Start Punto from the application menu."
 }
 
@@ -559,11 +574,11 @@ final_message() {
         echo "$1 Now log out and log in again: Fcitx5 starts with the Plasma session."
     fi
     if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
-    if fcitx_runs && punto_unknown; then
-        echo "Punto is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
-    else
-        echo "Punto itself is a separate package: $DOWNLOADS"
+    echo "Punto itself is a separate package: $DOWNLOADS"
+    if [ ! -e "$PUNTO_ADDON" ]; then
         echo "After you install it, run this script again, or log out and log in."
+    elif fcitx_runs && punto_unknown; then
+        echo "It is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
     fi
 }
 
@@ -598,10 +613,9 @@ main() {
 
     step "Comparing the settings"
     collect_files
-    local load_punto=false
-    ! punto_unknown || load_punto=true
+    ! punto_unknown || LOAD_PUNTO=true
     if ! anything_differs; then
-        if "$load_punto" && kwin_runs; then
+        if "$LOAD_PUNTO" && kwin_runs; then
             step "Starting Fcitx5 again to load Punto"
             reload_fcitx
             start_punto
@@ -626,7 +640,7 @@ main() {
     write_files
     refresh_icons
     start_fcitx
-    if "$load_punto"; then start_punto; fi
+    if "$LOAD_PUNTO"; then start_punto; fi
     final_message "Done."
 }
 
