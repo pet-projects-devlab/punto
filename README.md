@@ -95,7 +95,8 @@ Input methods and hotkeys that you had set in Fcitx5 are replaced; the old setti
 On Debian two things are different:
 
 - When a root password was set in the Debian installer, your user may not use `sudo`, and the script stops before it changes anything. Give your user the
-  rights with this command, which asks for the root password, with your login name in place of `NAME`. Then log out and in and run the script again.
+  rights with this command, which asks for the root password, with your login name in place of `NAME`. Then restart the computer, because a new login alone may keep the old
+  rights, and run the script again.
 
   ```bash
   su - -c "apt-get install -y sudo && usermod -aG sudo NAME"

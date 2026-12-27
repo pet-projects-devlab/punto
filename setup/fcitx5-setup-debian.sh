@@ -660,7 +660,7 @@ install_packages() {
     command -v sudo >/dev/null && sudo true || die "the packages cannot be installed with sudo: the password was wrong, or you may not use sudo.
   The second is normal when a root password was set in the Debian installer. This command gives you the rights, it asks for the root password:
     su - -c \"apt-get install -y sudo && usermod -aG sudo $(id -un)\"
-  Then log out, log in again and start this script again."
+  Then restart the computer (a new login alone may keep the old rights) and start this script again."
     sudo apt-get update || warn "the package lists were not updated completely."
     sudo apt-get install -y "${PACKAGES[@]}" || die "the packages were not installed."
 }
