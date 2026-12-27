@@ -142,6 +142,8 @@ selected_after() { [[ $(im) == /usr/share/applications/org.fcitx.Fcitx5.desktop 
 #   punto     the tray program runs
 #   shortcuts how the shortcut service behaves: follows, silent (answers, but the file stays) or stubborn (every change of the file is lost)
 #   interrupt the script gets a signal when it clears the entry
+#   lost      the notifications of kwriteconfig6 get lost, as they sometimes do on a busy system: KWin hears only "busctl emit"
+#   slow      so many questions about addons a new Fcitx5 leaves unanswered: its process is there before its D-Bus name
 make_session_stubs() {
     mkdir -p /opt/session
     stub /opt/session/sudo 'exit 0'
@@ -156,7 +158,13 @@ case $name in kwin_wayland) name=kwin ;; esac
     stub /opt/session/dbus-send 'flags=no; [ ! -s "$HOME/.local/share/icons/hicolor/scalable/apps/punto-flag-ru.svg" ] || flags=yes
 echo "dbus-send $* flags:$flags" >>/tmp/session/log'
     stub /opt/session/busctl 'case "$*" in
-    *GetAddonsV2*) [ -e /tmp/session/fcitx5 ] && cat /tmp/session/addons ;;
+    *GetAddonsV2*)
+        [ -e /tmp/session/fcitx5 ] || exit 1
+        slow=$(cat /tmp/session/slow 2>/dev/null || echo 0)
+        if [ "$slow" -gt 0 ]; then echo $((slow - 1)) >/tmp/session/slow; exit 1; fi
+        cat /tmp/session/addons ;;
+    *"emit /kwinrc "*"1 Wayland 1 11 73 110 112 117 116 77 101 116 104 111 100") read_entry ;;
+    *"emit /kxkbrc "*) echo "busctl $*" >>/tmp/session/log ;;
     *setForeignShortcutKeys*)
         echo "busctl $*" >>/tmp/session/log
         [ "$(cat /tmp/session/shortcuts)" = follows ] || exit 0
@@ -168,14 +176,12 @@ esac'
 case "$*" in *kglobalshortcutsrc*) [ "$(cat /tmp/session/shortcuts)" != stubborn ] || exit 0 ;; esac
 /usr/bin/kwriteconfig6 "$@"
 case "$*" in *"--key InputMethod "*) ;; *) exit 0 ;; esac
-[ -e /tmp/session/kwin ] || exit 0
+[ -e /tmp/session/lost ] || read_entry
 for value; do :; done
-if [ -n "$value" ]; then
-    echo $$ >/tmp/session/fcitx5; addons true
-else
-    rm -f /tmp/session/fcitx5
-    if [ -e /tmp/session/interrupt ]; then rm /tmp/session/interrupt; kill -TERM $PPID; sleep 0.2; fi
-fi'
+if [ -z "$value" ] && [ -e /tmp/session/interrupt ]; then rm /tmp/session/interrupt; kill -TERM $PPID; sleep 0.2; fi'
+    stub /opt/session/read_entry '[ -e /tmp/session/kwin ] || exit 0
+if [ -z "$(kreadconfig6 --file kwinrc --group Wayland --key InputMethod)" ]; then rm -f /tmp/session/fcitx5
+elif [ ! -e /tmp/session/fcitx5 ]; then echo $$ >/tmp/session/fcitx5; echo 2 >/tmp/session/slow; addons true; fi'
     # $1: is Punto enabled? A comment with quotes and brackets must not disturb the reader.
     stub /opt/session/addons 'punto=; [ ! -e /usr/share/fcitx5/addon/punto.conf ] || punto=",[\"punto\",\"Punto\",\"Converts \\\"text\\\", [a]\",1,true,$1,false,[],[]]"
 printf "%s\n" "{\"type\":\"a(sssibbbasas)\",\"data\":[[[\"clipboard\",\"Clipboard\",\"\",1,true,false,false,[\"punto\"],[]]$punto,[\"xcb\",\"XCB\",\"\",1,true,true,false,[],[]]]]}" >/tmp/session/addons'
@@ -456,10 +462,17 @@ EOF
     new_home /home/tester/session
     new_session running
     run "$session"; exits 0
-    says "Fcitx5 is running"; says "Left Ctrl+Shift"; says "Super+Space"; says_not "Now log out"
+    says "Fcitx5 is running"; says "Left Ctrl+Shift"; says "Super+Space"; says_not "log in again"
     says "run this script again, or log out and log in"
     before 'iconChanged int32:0 flags:yes' "--key InputMethod $std"
     want test -e /tmp/session/fcitx5
+    # The notifications of kwriteconfig6 are lost.
+    new_home /home/tester/lost
+    printf '[Layout]\nLayoutList=us,ru\n' | put_file "$home/.config/kxkbrc"
+    new_session running; touch /tmp/session/lost
+    run "$session"; exits 0; says "Fcitx5 is running"; says_not "log in again"
+    want_not grep -qx 4711 /tmp/session/fcitx5
+    want grep -q "emit /kxkbrc .* 1 Layout 1 10 76 97 121 111 117 116 76 105 115 116$" /tmp/session/log      # LayoutList in bytes
     check "No login is asked for when Fcitx5 runs"
 
     # --- Punto is installed
@@ -475,14 +488,14 @@ EOF
     done
     # A full run starts Fcitx5 again, but not the tray program that the user ended.
     new_home /home/tester/known; new_session running
-    run "$session"; exits 0; want_not test -e /tmp/session/punto
+    run "$session"; exits 0; want_not test -e /tmp/session/punto; says "Fcitx5 is running"; says_not "log in again"
     rm -rf "$home"
     check "Known Punto is left alone"
 
     for enabled in running stopped; do
         ready_home load
         rm "$addon"; new_session "$enabled"; touch "$addon"
-        run "$session"; exits 0; says_not "Now log out"
+        run "$session"; exits 0; says_not "log in again"
         want test -e /tmp/session/fcitx5; want_not grep -qx 4711 /tmp/session/fcitx5
         is "$(grep -c '^systemd-run .* punto$' /tmp/session/log)" 1
         selected_after "the reload"; is "$(backups)" ''
@@ -491,12 +504,12 @@ EOF
     done
     # Without KWin of a Wayland session nothing is started again.
     ready_home load; rm "$addon"; new_session running; touch "$addon"; rm /tmp/session/kwin
-    run "$session"; exits 0; says "log out and log in"; says "has not loaded"; is "$(cat /tmp/session/fcitx5)" 4711; is "$(cat /tmp/session/log)" ''
+    run "$session"; exits 0; says "log out and log in again"; is "$(cat /tmp/session/fcitx5)" 4711; is "$(cat /tmp/session/log)" ''
     rm -rf "$home"
     check "Punto works after another run - in a session of stubs"
 
     new_home /home/tester/first; new_session stopped
-    run "$session"; exits 0; want test -e /tmp/session/punto; says_not "Now log out"
+    run "$session"; exits 0; want test -e /tmp/session/punto; says_not "log in again"
     check "Punto installed before the script works at once - in a session of stubs"
 
     ready_home cut; rm "$addon"; new_session running; touch "$addon" /tmp/session/interrupt
