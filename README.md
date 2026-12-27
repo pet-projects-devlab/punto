@@ -50,8 +50,7 @@ sudo zypper install --allow-unsigned-rpm ./fcitx5-punto-0.4.1-1.x86_64.rpm ./pun
 sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.pkg.tar.zst
 ```
 
-On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release). The packages for Debian come with the
-next release; until then [build Punto from source](#kde-plasma-from-source).
+On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release).
 
 Then log out and in again, or run the setup script of the next section: in a Wayland session it loads Punto at once. Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
 
