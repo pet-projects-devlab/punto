@@ -52,8 +52,8 @@ sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.
 
 On Ubuntu the packages are for 26.04 only, on Debian for 13 only (`lsb_release -rs` prints your release).
 
-Then run the setup script of the next section, which also loads Punto into a running Wayland session, or log out and in again. Fcitx5
-must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
+Then log out and in again, or run the setup script of the next section if there is one for your distribution: in a Wayland session it
+loads Punto at once. Fcitx5 must have both the US and Russian keyboard layouts in one input method group; the script sets that up.
 
 #### Setting up Fcitx5 with a script
 
@@ -93,15 +93,16 @@ Input methods and hotkeys that you had set in Fcitx5 are replaced; the old setti
 
 #### Troubleshooting
 
-The script repairs all four problems; run it again after you installed Punto or changed the keyboard settings. By hand:
+A run of the current script repairs these problems, also those that its first version left behind. By hand:
 
 **Left Ctrl+Shift does not switch the layout.** Either Fcitx5 has another hotkey (the first version of the script set only Super+Space
 and Ctrl+Space), or the KDE keyboard settings still have a switch option such as "Ctrl+Shift": then Fcitx5 never sees the second key, even
 when KDE has only one layout. Fcitx5 also ignores the keys when they are held longer than its time limit, 250 ms by default.
 
-- In windows: **System Settings → Keyboard → Key Bindings → Switching to another layout**, clear every entry, **Apply**. Then **System
-  Settings → Input Method → Configure global options**: under **Toggle Input Method** add Left Ctrl+Left Shift twice, pressed once in each
-  order, clear **Temporarily Toggle Input Method**, set the time limit for modifier key shortcuts to 600, **Apply**.
+- In windows: **System Settings → Keyboard → Configure Switching…**, under **Legacy Shortcuts** clear **Change layout**, **Apply**. Then start
+  the program **Fcitx 5 Configuration** and open its **Global Options**: click the button of **Toggle Input Method** and press Left Ctrl, then
+  Left Shift; add a second entry with **+** and press them in the other order; remove Left Shift from **Temporarily Toggle Input Method**; set
+  the time limit for modifier key shortcuts to 600; **Apply**.
 - By command. The first line shows the KDE options: when there are others than those with `grp:`, write them into the second line.
 
   ```bash
@@ -109,6 +110,7 @@ when KDE has only one layout. Fcitx5 also ignores the keys when they are held lo
   kwriteconfig6 --notify --file kxkbrc --group Layout --key Options ""
   kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 0 Control+Shift_L
   kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 1 Shift+Control_L
+  kwriteconfig6 --file fcitx5/config --group Hotkey --key AltTriggerKeys ""
   kwriteconfig6 --file fcitx5/config --group Hotkey --key ModifierOnlyKeyTimeout 600
   busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig
   ```
@@ -116,11 +118,11 @@ when KDE has only one layout. Fcitx5 also ignores the keys when they are held lo
 The keys count when they are released, so a quick Ctrl+Shift+mouse click switches the layout too. Only the side of the key that is pressed
 second counts: Left Ctrl, then the right Shift does not switch.
 
-**The layout switches twice, or Russian letters appear while the tray shows the US flag.** KDE still has two layouts and a switch of its own, so KDE
-and Fcitx5 both switch.
+**The layout switches twice, or Russian letters appear while the tray shows the US flag.** KDE still has two layouts and a switch of its own,
+so KDE and Fcitx5 both switch.
 
-- In windows: **System Settings → Keyboard → Layouts**, leave only English (US); clear the switch options as above, and under **Shortcuts** the
-  one for changing the layout if you had set it; **Apply**.
+- In windows: **System Settings → Keyboard**, in the list **Layouts** remove Russian, so that only English (US) is left; under **Configure
+  Switching…** clear **Change layout** in both groups, **Shortcuts** and **Legacy Shortcuts**; **Apply**.
 - By command (for the options see above):
 
   ```bash
@@ -133,12 +135,12 @@ and Fcitx5 both switch.
 already, made by another program, Plasma does not notice the flags that were added later. Log out and in, or run
 `systemctl --user restart plasma-plasmashell`; the panel disappears for a moment.
 
-**Punto does not start after the installation, or its icon is grey.** The packages start Punto only at the next login, and a running Fcitx5 does not
-look for new addons; a grey icon means that Fcitx5 runs without Punto. In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma
+**Punto does not start after the installation, or its icon stays gray.** The packages start Punto only at the next login, and a running Fcitx5 does not
+look for new addons; the gray icon with the hint "Punto is unavailable" means that Fcitx5 runs without Punto. In a Wayland session `fcitx5 -r` does not help: the Fcitx5 that Plasma
 started keeps running.
 
-- In windows: log out and in. Without a new login: **System Settings → Virtual Keyboard**, choose **None**, **Apply**, then **Fcitx 5**,
-  **Apply**, and start Punto from the application menu.
+- In windows: log out and in. Without a new login: **System Settings → Keyboard → Virtual Keyboard**, choose **None**, **Apply**, then
+  **Fcitx 5**, **Apply**, and start Punto from the application menu.
 - By command:
 
   ```bash
