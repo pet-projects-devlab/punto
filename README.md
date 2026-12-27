@@ -56,6 +56,11 @@ Then log out and in again, or run the setup script of the next section: in a Way
 
 #### Setting up Fcitx5 with a script
 
+> [!IMPORTANT]
+> **Prefer to set up Fcitx5 by hand, or something does not work? Read the illustrated guide:
+> [fcitx5-setup-kde.pdf](setup/fcitx5-setup-kde.pdf)** (PDF, 15 pages, in Russian). It shows every step in the windows of KDE and Fcitx5 for all six
+> distributions, and what each common problem looks like and how to repair it.
+
 A script from the folder [setup](setup) sets up Fcitx5 for Punto. You can run it before or after you install Punto. Take the one for
 your distribution:
 
@@ -107,7 +112,8 @@ On Debian two things are different:
 
 #### Troubleshooting
 
-A run of the current script repairs these problems, also those that its first version left behind. By hand:
+A run of the current script repairs these problems, also those that its first version left behind. The same repairs **with pictures** are in section 10 of the
+[illustrated guide](setup/fcitx5-setup-kde.pdf) (PDF, in Russian). By hand:
 
 **Left Ctrl+Shift does not switch the layout.** Either Fcitx5 has another hotkey (the first version of the script set only Super+Space
 and Ctrl+Space), or the KDE keyboard settings still have a switch option such as "Ctrl+Shift": then Fcitx5 never sees the second key, even
