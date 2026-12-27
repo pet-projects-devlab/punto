@@ -1,4 +1,6 @@
 # Installs Fcitx5 on Debian 13 with KDE Plasma and sets it up for Punto. For KDE Plasma 6 on Wayland and X11.
+# It also writes ~/.xinputrc, so that im-config works in X11 sessions only: in a Wayland session it would set input method variables. A
+# session that has them already needs a new login; the script says so at its end.
 
 PACKAGES=(fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin)
 
@@ -20,8 +22,13 @@ install_packages() {
 variables_set() { [ "${XDG_SESSION_TYPE:-}" = wayland ] && [ -n "${GTK_IM_MODULE:-}${QT_IM_MODULE:-}" ]; }
 
 extra_warnings() {
+    [ ! -e "$HOME/.xinputrc" ] || { [ -f "$HOME/.xinputrc" ] && [ -r "$HOME/.xinputrc" ]; } ||
+        die "$HOME/.xinputrc cannot be read, so it cannot be saved. Move it away and start this script again."
     ! variables_set || warn "on Debian im-config sets such variables at login. This script turns that off for Wayland: log out and log in again
   after it. If they are still set then, they come from another place, see above."
+}
+extra_final() {
+    ! variables_set || echo "This session still has the input method variables that are named at the start: log out and log in again."
 }
 
 # On Debian im-config also acts in a Wayland session, even without this file: it sets the input method variables and calls fcitx5.
@@ -40,5 +47,4 @@ extra_setup() {
     backup "$HOME/.xinputrc"
     rm -f "$HOME/.xinputrc"     # when it is a link, its target stays as it is
     xinputrc >"$HOME/.xinputrc"
-    ! variables_set || echo "Programs of this session keep the input method variables of im-config until you log out and log in again."
 }

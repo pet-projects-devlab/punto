@@ -173,12 +173,13 @@ started keeps running.
   systemd-run --user --collect punto
   ```
 
-**On Debian Fcitx5 was installed without the script.** `im-config`, which came with it, then starts Fcitx5 in place of Plasma and sets input method
-variables in the Wayland session; `env | grep IM_MODULE` shows them. Choose **Fcitx 5** in **System Settings → Keyboard → Virtual Keyboard**, **Apply**, and let
-`im-config` work in X11 sessions only. The first command keeps a file that you may already have; then log out and in.
+**On Debian Fcitx5 was installed without the script.** `im-config`, which came with it, then sets input method variables in the Wayland
+session (`env | grep IM_MODULE` shows them), and it starts Fcitx5 itself when Plasma does not. Choose **Fcitx 5** in **System Settings → Keyboard → Virtual Keyboard**, **Apply**, and let
+`im-config` work in X11 sessions only. The first command keeps a file that you may already have; it fails when there is none. Run
+them once, then log out and in.
 
 ```bash
-cp ~/.xinputrc ~/.xinputrc-old
+mv ~/.xinputrc ~/.xinputrc-old
 echo '[ "$XDG_SESSION_TYPE" = wayland ] || run_im fcitx5' > ~/.xinputrc
 ```
 

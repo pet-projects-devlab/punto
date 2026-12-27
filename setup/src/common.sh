@@ -37,6 +37,7 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 extra_warnings() { :; }
 extra_differs() { return 1; }   # is something of extra_setup missing?
 extra_setup() { :; }
+extra_final() { :; }             # more lines of the closing message
 
 # --------------------------------------------------------------------------------------------------------------- the system
 
@@ -575,6 +576,7 @@ final_message() {
     elif fcitx_runs && punto_unknown; then
         echo "It is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
     fi
+    extra_final
 }
 
 main() {
