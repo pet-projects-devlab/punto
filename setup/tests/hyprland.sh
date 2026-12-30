@@ -320,7 +320,7 @@ part_session() {
     # Its files are right already: only the start files are written, and it stays.
     ready; rm -r "$home/.config/systemd" "$home/.config/autostart"; new_session running
     run PATH=/opt/session:/usr/local/bin:/usr/bin:/bin; exits 0; want test -s "$home/$START_FILE"
-    is "$(cat /tmp/session/fcitx5)" 4711; want_not grep -qE 'stop|start|pkill' /tmp/session/log; is "$(backups)" ''
+    is "$(cat /tmp/session/fcitx5)" 4711; want_not grep -qE 'Fcitx5|punto|pkill' /tmp/session/log; is "$(backups)" ''
     check "Fcitx5 of another session is not touched"
 
     # Fcitx5 was started by the user, so stopping the unit does not end it.
@@ -731,7 +731,7 @@ folder() { # name, process or nothing: a folder of Hyprland, with its lock file
     mkdir -p "/tmp/session/run/hypr/$1"; [[ -z ${2:-} ]] || printf '%s\nwayland-1\n' "$2" >"/tmp/session/run/hypr/$1/hyprland.lock"
     chown -R tester /tmp/session/run
 }
-new_notice() { pkill -x Hyprland; new_session stopped; rm -rf /tmp/session/run/hypr/*; : >/tmp/session/log; }
+new_notice() { pkill -x Hyprland || true; new_session stopped; rm -rf /tmp/session/run/hypr/*; : >/tmp/session/log; }
 manager_has() { echo "HYPRLAND_INSTANCE_SIGNATURE=$1" >/tmp/session/manager; }
 started() { [[ $(sort /tmp/session/log) == "$(printf '%s\n' "$@" | sort)" ]] || problem "asked for: $(xargs </tmp/session/log), not for: $*"; }
 
@@ -813,7 +813,7 @@ esac'
     # Hyprland in a window of another desktop tells the user manager nothing; the old variables name another program.
     new_notice; process tester sleeper; folder old "$pid"; manager_has old; process tester Hyprland; folder window "$pid"
     notice; started ''; [[ $took -ge 10 && $took -le 20 ]] || problem "it waited $took seconds"
-    pkill -x Hyprland
+    pkill -x Hyprland || true
     check "No Hyprland session comes"
 }
 

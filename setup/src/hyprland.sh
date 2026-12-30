@@ -11,15 +11,29 @@
 # Run it as your normal user in a terminal of the Hyprland session (not as root, not with sudo):
 #   bash fcitx5-setup-<your distribution>-hyprland.sh
 #
-# To go back, remove the start files that this script made (the second line leaves files of your own alone), and log in again:
+# To go back, remove the start files that this script made (the line with grep leaves files of your own alone), and log in again:
+#{target
 #   rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf
+#}target
+#{path
+#   systemctl --user stop fcitx5-setup-hyprland.path
+#   rm ~/.config/systemd/user/default.target.wants/fcitx5-setup-hyprland.path
+#   rm ~/.config/systemd/user/fcitx5-setup-hyprland.path ~/.config/systemd/user/fcitx5-setup-hyprland.service
+#}path
 #   grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
 #   systemctl --user daemon-reload
 # The files that it changed are in the backup folder that it named; copy them back from there while Fcitx5 does not run.
 
 # systemd makes these units from the autostart files of Fcitx5 and Punto. The session of uwsm starts them by itself; in the plain
+#{target
 # session, which runs no autostart files, the target of Hyprland asks for them. So there is one process of each in both.
 readonly TARGET=hyprland-session.target
+#}target
+#{path
+# session, which runs no autostart files, a path unit does it: it watches the folder in which every Hyprland makes one of its own when it
+# starts. This Hyprland has no systemd target that could ask for them. So there is one process of each in both sessions.
+readonly WATCH=fcitx5-setup-hyprland
+#}path
 readonly FCITX_UNIT=app-org.fcitx.Fcitx5@autostart.service
 readonly PUNTO_UNIT=app-punto@autostart.service
 
@@ -28,16 +42,29 @@ INSTALLED=false     # the packages are there: from now on Fcitx5 runs again at t
 NEW_START=false     # the start at login was not set up before
 PUNTO_HIDDEN=false  # the user turned the start of Punto off
 
-# src/<distro>-hyprland.sh sets PACKAGES, SCRIPT (its file name), UPDATE (the command that updates the system) and HYPRLAND_FROM, and defines
-# check_system.
+# ---------------------------------------------------------------------------------------------- parts of the distributions
+# src/<distro>-hyprland.sh sets PACKAGES, SCRIPT (its file name) and HYPRLAND_FROM (where Hyprland comes from), and defines check_system,
+# which calls check_hyprland; it may replace the functions below.
+#{target
+# It also sets UPDATE, the command that updates the system.
+#}target
+
+system_starts_fcitx() { [ -e /etc/xdg/autostart/org.fcitx.Fcitx5.desktop ]; }  # without an autostart file of the user
+starts_nothing() { false; }         # autostart file of the user: does it start no Fcitx5 on this system?
+own_differs() { false; }            # is something of own_setup missing?
+own_setup() { :; }
+find_own_steps() { :; }             # more missing steps
+explains_variable() { false; }      # GTK_IM_MODULE is set in the session, but in no file that is known: is it in a step of the distribution?
 
 check_hyprland() {
     command -v Hyprland >/dev/null || command -v hyprland >/dev/null || die "Hyprland is not installed. $HYPRLAND_FROM"
+#{target
     local folder
     for folder in /usr/lib /usr/local/lib /etc; do
         [ ! -e "$folder/systemd/user/$TARGET" ] || return 0
     done
     die "this Hyprland is too old, it has no $TARGET. Update the system with \"$UPDATE\", then start this script again."
+#}target
 }
 
 in_hyprland() { [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && hyprctl version >/dev/null 2>&1; }
@@ -71,15 +98,99 @@ with_hyprland() { # file: its content, changed only so that it starts in Hyprlan
         { print }' "$1"
 }
 
-collect_start_files() {
-    local file=$AUTOSTART/org.fcitx.Fcitx5.desktop
-    wanted_file "$DROP_IN" <<EOF
+#{target
+collect_start_units() {
+    START_FILE=$CFG/systemd/user/$TARGET.d/fcitx5-setup.conf
+    wanted_file "$START_FILE" <<EOF
 # Made by $SCRIPT: starts Fcitx5 and the tray program of Punto with Hyprland.
 [Unit]
 Wants=$FCITX_UNIT $PUNTO_UNIT
 EOF
+}
+start_differs() { false; }      # nothing but the file
+enable_start() { :; }
+start_works() { :; }
+#}target
+#{path
+# The service waits until the user manager knows the variables of a Hyprland that runs. The lock file of a session holds the number of its
+# process, so what an ended session left behind does not count. It acts once for each session: a Punto that the user ended later stays
+# off. A program of the previous session that is still ending is started again. In the session of uwsm the variables may never come;
+# there uwsm starts the units.
+collect_start_units() {
+    START_FILE=$CFG/systemd/user/$WATCH.path
+    START_LINK=$CFG/systemd/user/default.target.wants/$WATCH.path
+    wanted_file "$START_FILE" <<EOF
+# Made by $SCRIPT: notices the start of Hyprland, which makes a folder there.
+[Unit]
+Description=Notices the start of Hyprland
 
-    if [ -e "$file" ] && is_hidden "$file"; then
+[Path]
+PathChanged=%t/hypr
+
+[Install]
+WantedBy=default.target
+EOF
+    wanted_file "$CFG/systemd/user/$WATCH.service" < <(
+        echo "# Made by $SCRIPT: starts Fcitx5 and the tray program of Punto with Hyprland, once in each session."
+        cat <<'EOF'
+[Unit]
+Description=Starts Fcitx5 and Punto in Hyprland
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c '\
+    seen="$$XDG_RUNTIME_DIR/fcitx5-setup-hyprland"; \
+    began() { sed "s/.*) //" "/proc/$$1/stat" 2>/dev/null | cut -d " " -f 20; }; \
+    end=$$(($$(date +%%s) + 15)); \
+    while [ "$$(date +%%s)" -lt "$$end" ]; do \
+        running=$$(pgrep -u "$$(id -u)" -x Hyprland) || exit 0; \
+        name=$$(systemctl --user show-environment | sed -n "s/^HYPRLAND_INSTANCE_SIGNATURE=//p"); \
+        pid=$$(head -n 1 "$$XDG_RUNTIME_DIR/hypr/$$name/hyprland.lock" 2>/dev/null); \
+        if [ -n "$$name" ] && [ -n "$$pid" ] && echo "$$running" | grep -qx "$$pid"; then \
+            [ "$$(cat "$$seen" 2>/dev/null)" != "$$name" ] || exit 0; \
+            echo "$$name" >"$$seen"; \
+            for unit in app-org.fcitx.Fcitx5@autostart.service app-punto@autostart.service; do \
+                main=$$(began "$$(systemctl --user show -P MainPID "$$unit")"); \
+                action=start; [ -z "$$main" ] || [ "$$main" -ge "$$(began "$$pid")" ] || action=restart; \
+                systemctl --user --no-block $$action "$$unit"; \
+            done; \
+            exit 0; \
+        fi; \
+        sleep 0.2; \
+    done'
+EOF
+    )
+}
+start_differs() { ! [ "$START_LINK" -ef "$START_FILE" ]; }
+
+# The link is what "systemctl --user enable" makes; made by hand it also works without a user service manager.
+enable_start() {
+    start_differs || return 0
+    mkdir -p "$(dirname "$START_LINK")"
+    ln -sfn "../$WATCH.path" "$START_LINK"
+}
+
+# From now on the unit notices a new session. For this one the script starts the programs itself.
+watch() { # start or restart
+    local name
+    if "$SESSION"; then
+        name=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p' || true)
+        echo "${name:-$HYPRLAND_INSTANCE_SIGNATURE}" >"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WATCH" || true
+    fi
+    systemctl --user daemon-reload 2>/dev/null || true
+    systemctl --user "$1" "$WATCH.path" 2>/dev/null || true
+}
+start_works() { systemctl --user -q is-active "$WATCH.path" 2>/dev/null; }
+#}path
+
+collect_start_files() {
+    local file=$AUTOSTART/org.fcitx.Fcitx5.desktop ours=false
+    collect_start_units
+
+    if [ ! -e "$file" ]; then system_starts_fcitx || ours=true
+    elif is_hidden "$file" || starts_nothing "$file"; then ours=true; fi
+    if "$ours"; then
         wanted_file "$file" <<EOF
 # Made by $SCRIPT
 [Desktop Entry]
@@ -124,6 +235,8 @@ write_all() {
         [ ! -L "$file" ] || mkdir -p "$(dirname "$(readlink -m "$file")")"
     done
     write_files
+    enable_start
+    own_setup
 }
 
 # ------------------------------------------------------------------------------------------------------- stop and start
@@ -173,7 +286,7 @@ finish() {
             fcitx_runs || systemd-run --user --quiet --collect fcitx5 2>/dev/null || true
         fi
         # The next run would find everything in place and not start it.
-        if "$SESSION" && [ -e "$DROP_IN" ]; then start_punto || true; fi
+        if "$SESSION" && [ -e "$START_FILE" ]; then start_punto || true; fi
         printf '\nError: the script stopped before the end; run the script again.\n' >&2 || true
         [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
     fi
@@ -185,6 +298,46 @@ finish() {
 
 STEPS=()    # each keeps Fcitx5 or Punto from working
 HINTS=()    # these do not
+
+# The file that this version of Hyprland reads: hyprland.conf up to 0.54, hyprland.lua from 0.57 on, in between hyprland.lua if there is one.
+config_format() {
+    local text major=0 minor=0
+    if "$SESSION"; then text=$(hyprctl version 2>/dev/null || true)
+    else text=$(XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} Hyprland --version 2>/dev/null || true); fi
+    read -r major minor < <(sed -nE 's/^Hyprland v?([0-9]+)\.([0-9]+).*/\1 \2/p' <<<"$text") || true
+    case $((${major:-0} * 1000 + ${minor:-0})) in
+        [1-9] | [1-4][0-9] | 5[0-4]) echo conf ;;
+        0 | 55 | 56) if [ -e "$HYPR/hyprland.lua" ] || [ ! -e "$HYPR/hyprland.conf" ]; then echo lua; else echo conf; fi ;;   # 0: not known
+        *) echo lua ;;
+    esac
+}
+
+# The lines of hyprland.conf and of the files that it includes as "file:line<TAB>key<TAB>value"; the key has its sections in front, such as
+# input:kb_layout. A "#" begins a comment, "##" is a plain "#". Values that use a variable stay as they are written.
+conf_code() { # file
+    local file=$1 lines place key value path
+    path=$(readlink -f "$file") || return 0
+    [ -f "$file" ] && [ -r "$file" ] && [[ $CONF_READ != *"|$path|"* ]] || return 0
+    CONF_READ+="|$path|"
+    lines=$(awk '{
+            gsub(/##/, "\001"); sub(/#.*/, ""); gsub(/\001/, "#"); gsub(/^[ \t]+|[ \t\r]+$/, "")
+            if ($0 ~ /^}/) { sub(/[^:]*:$/, "", section); next }
+            if ($0 ~ /\{$/ && $0 !~ /=/) { sub(/[ \t]*\{$/, ""); gsub(/:/, "."); section = section $0 ":"; next }
+            if (!(at = index($0, "="))) next
+            key = substr($0, 1, at - 1); value = substr($0, at + 1); sub(/[ \t]+$/, "", key); sub(/^[ \t]+/, "", value)
+            print FILENAME ":" FNR "\t" section key "\t" value
+        }' "$file")
+    while IFS=$'\t' read -r place key value; do
+        [ -n "$place" ] || continue
+        printf '%s\t%s\t%s\n' "$place" "$key" "$value"
+        [ "$key" = source ] || continue
+        case $value in "~/"*) value=$HOME/${value#"~/"} ;; /*) ;; *) value=$(dirname "$file")/${value#./} ;; esac
+        while IFS= read -r path; do conf_code "$path"; done < <(compgen -G "$value" || true)
+    done <<<"$lines"
+}
+conf_settings() { # key: "file:line<TAB>value" for each line that sets it
+    awk -F '\t' -v key="$1" '$2 ~ ("^(input|device[^:]*):(.*:)?" key "$") { print $1 "\t" $3 }' <<<"$CODE"
+}
 
 # The lines of files as "file:line<TAB>code"; comments of Lua are left out.
 lua_code() {
@@ -216,7 +369,13 @@ lua_settings() { # key: "file:line<TAB>value" for each line that sets it to a pl
                 code = substr(code, RSTART + RLENGTH)
                 if (match(code, /^("[^"]*"|\x27[^\x27]*\x27)/)) print place "\t" substr(code, 2, RLENGTH - 2)
             }
-        }' <<<"$LUA_CODE"
+        }' <<<"$CODE"
+}
+
+# What the rest needs of the configuration, in the format that is used: CODE has its lines.
+settings() { "${FORMAT}_settings" "$1"; }
+assignment() { # key, value
+    if [ "$FORMAT" = lua ]; then printf '%s = "%s"' "$1" "$2"; else printf '%s =%s' "$1" "${2:+ $2}"; fi
 }
 
 # A list such as "us, ru" without spaces and without empty ends.
@@ -239,18 +398,18 @@ new_values() { # layout, variant, options: "key<TAB>new value" for each one that
 }
 
 edit_line() { # key, new value, old value, its place
-    printf '\n        %s = "%s"\n            now "%s"%s' "$1" "$2" "$3" "$4"
+    printf '\n        %s\n            now "%s"%s' "$(assignment "$1" "$2")" "$3" "$4"
 }
 
 places() { # key, value, command that shows it: the lines that hold it
     local found
-    found=$(lua_settings "$1" | while IFS=$'\t' read -r place value; do
+    found=$(settings "$1" | while IFS=$'\t' read -r place value; do
         [ "$(tidy "$value")" != "$(tidy "$2")" ] || printf '%s\n' "$place"
     done | paste -sd' ' | sed 's/ \//, \//g')
     if [ -n "$found" ]; then
         printf ' in %s' "$found"
     else
-        printf '. No line in the Lua files of\n            %s sets this value directly; to see it: %s' "$HYPR" "$3"
+        printf '. No line in %s\n            sets this value directly; to see it: %s' "$FILES_NAME" "$3"
     fi
 }
 
@@ -300,7 +459,7 @@ find_keyboard_steps_in_files() {
                 kb_options) new=$(new_values '' '' "$value") ;;
             esac
             [ -z "$new" ] || text+=$(edit_line "$key" "${new#*$'\t'}" "$value" " in $place")
-        done < <(lua_settings "$key")
+        done < <(settings "$key")
     done
     [ -z "$text" ] || STEPS+=("The keyboard settings of Hyprland. $KEYBOARD_WHY$text$KEYBOARD_END")
 }
@@ -314,7 +473,9 @@ variable_lines() {
         "$HOME/.zprofile" /etc/environment; do
         [ ! -f "$file" ] || [ ! -r "$file" ] || files+=("$file")
     done
-    sed -nE 's/^([^\t]*)\t.*["'\'']GTK_IM_MODULE["'\''][ \t]*,[ \t]*["'\'']([^"'\'']*)["'\''].*/\1\t\2/p' <<<"$LUA_CODE"
+    if [ "$FORMAT" = conf ]; then
+        awk -F '\t' '$2 ~ /^envd?$/ && $3 ~ /^GTK_IM_MODULE[ \t]*,/ { sub(/^[^,]*,[ \t]*/, "", $3); print $1 "\t" $3 }' <<<"$CODE"
+    else sed -nE 's/^([^\t]*)\t.*["'\'']GTK_IM_MODULE["'\''][ \t]*,[ \t]*["'\'']([^"'\'']*)["'\''].*/\1\t\2/p' <<<"$CODE"; fi
     [ "${#files[@]}" -eq 0 ] || awk '{
             sub(/(^|[ \t])#.*/, ""); found = 0
             while (match($0, /(^|[ \t;&])GTK_IM_MODULE=/)) {   # the last one in a line counts
@@ -337,6 +498,7 @@ find_variable_step() {
     fi
     if [ -z "$found" ]; then
         harmful_value "$current" || return 0
+        ! explains_variable || return 0
         found=$'\n        '"This session has the value \"$current\". None of the files that the script knows sets it. If you have removed it
         already, only the new login is left; otherwise look for it in the other start files of your shell and session."
     fi
@@ -350,6 +512,7 @@ find_variable_step() {
 bindings() {
     hyprctl binds 2>/dev/null | awk '
         function value() { sub(/^[^:]*: ?/, ""); return $0 }
+        /^bind/ { through = /^bind[a-z]*n/ }       # up to 0.56 the flags are letters here
         /^\tflags:/ { through = /non_consuming/ } /^\tmodmask:/ { mask = value() } /^\tsubmap:/ { submap = value() }
         /^\tkey:/ { key = value() }
         /^\tkeycode:/ { if (!through && submap == "") print mask "|" tolower(key) "|" value() }' || true
@@ -416,33 +579,52 @@ EOF
         HINTS+=("Hyprland has a key binding on Super+Space: it does not switch the layout, Left Ctrl+Shift does.")
     fi
 
-    # hyprctl does not show the command of a binding, the configuration files do.
     [[ "$(option_value kb_layout)$(keyboards | cut -d'|' -f2)" == *,* ]] || return 0
-    lines=$(awk -F '\t' '
+    if [ "$FORMAT" = conf ]; then
+        hyprctl binds 2>/dev/null | grep -q '^[[:space:]]arg:.*switchxkblayout' || return 0
+        lines=$(awk -F '\t' '$2 ~ /^bind[a-z]*$/ && $3 ~ /switchxkblayout/ { print "        in " $1 }' <<<"$CODE")
+        [ -n "$lines" ] || lines="        \"hyprctl binds\" shows it"
+    else    # hyprctl does not show the command of a binding of Lua, the configuration files do
+        lines=$(awk -F '\t' '
         /bind[a-z]*[ \t]*\(/ && depth <= 0 { place = $1; depth = 0; open = 1; length_left = 40 }
         open {  # to the closing bracket of the call, which may be lines below
             if (/switchxkblayout/ && place != "") { print "        in " place; place = "" }
             code = $0; gsub(/"([^"\\]|\\.)*"|\x27([^\x27\\]|\\.)*\x27/, "", code)
             depth += gsub(/\(/, "", code) - gsub(/\)/, "", code)
             if (depth <= 0 || !--length_left) open = depth = 0
-        }' <<<"$LUA_CODE")
+        }' <<<"$CODE")
+    fi
     [ -z "$lines" ] || STEPS+=("The key binding that switches the layout of Hyprland. After it Fcitx5 shows one layout and types the other. Remove it,
-     or leave only one layout: kb_layout = \"us\"
+     or leave only one layout: $(assignment kb_layout us)
 $lines")
 }
 
 find_start_hints() {
     local lines
-    lines=$(awk -F '\t' '/exec[a-z_]*[ \t]*\(/ && !/bind[a-z]*[ \t]*\(|kill|stop/ && /["\x27 \/](fcitx5|punto)([ &;>][^"\x27]*)?["\x27]/ { print "    " $1 }' <<<"$LUA_CODE")
+    if [ "$FORMAT" = conf ]; then
+        lines=$(awk -F '\t' '$2 ~ /^execr?(-once)?$/ && $3 !~ /kill|stop/ && $3 ~ /(^|[ \/])(fcitx5|punto)([ &;>]|$)/ { print "    " $1 }' <<<"$CODE")
+    else lines=$(awk -F '\t' '/exec[a-z_]*[ \t]*\(/ && !/bind[a-z]*[ \t]*\(|kill|stop/ && /["\x27 \/](fcitx5|punto)([ &;>][^"\x27]*)?["\x27]/ { print "    " $1 }' <<<"$CODE"); fi
     [ -z "$lines" ] || HINTS+=("These lines start Fcitx5 or Punto too. They do no harm, but are no longer needed:"$'\n'"$lines")
 }
 
 find_steps() {
-    LUA_CODE=$(lua_code)
+    FORMAT=$(config_format)
+    if [ "$FORMAT" = lua ]; then
+        CODE=$(lua_code) FILES_NAME="the Lua files of $HYPR"
+    else
+        CODE=$(CONF_READ=; conf_code "$HYPR/hyprland.conf") FILES_NAME="$HYPR/hyprland.conf and the files it includes"
+    fi
     HOTKEYS=$HOTKEY_NAMES
     if "$SESSION"; then find_keyboard_steps; else find_keyboard_steps_in_files; fi
     find_variable_step
     if "$SESSION"; then find_binding_steps; fi
+    find_own_steps
+#{path
+    if "$SESSION" && ! start_works; then
+        STEPS+=("The start at the next login. The systemd unit that notices the start of Hyprland does not run. This shows why:
+        systemctl --user status $WATCH.path")
+    fi
+#}path
     find_start_hints
 }
 
@@ -458,6 +640,8 @@ fcitx_files_differ() {
 
 anything_differs() {
     local i
+    ! start_differs || return 0
+    ! own_differs || return 0
     for i in "${!FILES[@]}"; do
         ! file_differs "$i" || return 0
     done
@@ -515,7 +699,6 @@ main() {
     BACKUP=$HOME/.config/fcitx5-setup-backup-$(date +%Y%m%d-%H%M%S)
     HYPR=$CFG/hypr
     AUTOSTART=$CFG/autostart
-    DROP_IN=$CFG/systemd/user/$TARGET.d/fcitx5-setup.conf
     STAGE=$(mktemp -d)
     trap finish EXIT
     trap 'exit 129' HUP
@@ -525,7 +708,6 @@ main() {
 
     ! in_hyprland || SESSION=true
     collect_files
-    collect_start_files
     if ! "$SESSION" && fcitx_runs && fcitx_files_differ; then
         die "Fcitx5 runs in another session, and its settings have to change. It would write the old ones back when it ends.
   Please run this script in Hyprland, or after that session has ended."
@@ -536,7 +718,8 @@ main() {
     INSTALLED=true
 
     step "Comparing the settings"
-    [ -e "$DROP_IN" ] || NEW_START=true
+    collect_start_files     # not before: the packages may bring the autostart file of Fcitx5
+    [ -e "$START_FILE" ] || NEW_START=true
     ! punto_unknown || LOAD_PUNTO=true
     if ! anything_differs; then
         if "$SESSION" && { ! fcitx_runs || "$LOAD_PUNTO"; }; then
@@ -544,6 +727,9 @@ main() {
             reload_fcitx
             start_punto
         fi
+#{path
+        start_works || watch start
+#}path
         find_steps
         final_message "Everything is set up already, no setting was changed."
         return
@@ -562,9 +748,13 @@ main() {
         write_files
         start_fcitx
         start_punto
-    else
-        systemctl --user daemon-reload 2>/dev/null || true
     fi
+#{target
+    "$SESSION" || systemctl --user daemon-reload 2>/dev/null || true
+#}target
+#{path
+    if "$SESSION"; then watch restart; else watch start; fi
+#}path
     find_steps
     final_message "Done."
 }
