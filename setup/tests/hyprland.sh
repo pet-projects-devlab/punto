@@ -30,7 +30,7 @@ starts_in() { # desktop, unit
 #   kb_*      the global keyboard values; keyboards: "name|layout|variant|options" for each keyboard; binds: the answer about bindings
 #   tray      a bar with a tray runs
 #   manager   the environment of the systemd user manager
-#   interrupt the script gets a signal when Fcitx5 is stopped; interrupt2: a second one while it is started again
+#   interrupt the script gets a signal when Fcitx5 is stopped; interrupt2: a second one while it is started again; late: only when it runs again
 make_hyprland_stubs() {
     mkdir -p /opt/session /opt/quick
     stub /opt/quick/sudo 'exit 0'
@@ -61,7 +61,8 @@ case "$*" in
         if [ -e /tmp/session/interrupt ]; then rm /tmp/session/interrupt; kill -TERM $PPID; sleep 0.2; fi ;;
     *" start "*Fcitx5*)
         if [ -e /tmp/session/interrupt2 ]; then rm /tmp/session/interrupt2; kill -INT $PPID; sleep 0.2; fi
-        [ -e /tmp/session/broken ] || begin_fcitx5 ;;
+        [ -e /tmp/session/broken ] || begin_fcitx5
+        if [ -e /tmp/session/late ]; then rm /tmp/session/late; kill -INT $PPID; sleep 0.2; fi ;;
     *" start "*punto*) touch /tmp/session/punto ;;
 esac'
     stub /opt/session/systemd-run 'echo "systemd-run $*" >>/tmp/session/log; case "$*" in *fcitx5*) begin_fcitx5 ;; esac'
@@ -210,6 +211,8 @@ inside() {
     run "$QUICK" XDG_CONFIG_HOME=/srv/conf XDG_DATA_HOME=/srv/data; exits 0
     want test -s "/srv/conf/${DROP_IN#.config/}"; want test -s /srv/conf/autostart/punto.desktop; want_not test -e "$home/.config/fcitx5"
     is "$(cat "$(backups)/outside-home/srv/conf/fcitx5/profile")" old; says "/srv/conf/hypr/hyprland.lua:1"
+    fresh; as_tester mkdir -p "$home/.config/autostart"; as_tester ln -s "$home/dotfiles/punto.desktop" "$home/.config/autostart/punto.desktop"
+    run "$QUICK"; exits 0; want grep -q '^OnlyShowIn=KDE;Hyprland;' "$home/dotfiles/punto.desktop"; want test -L "$home/.config/autostart/punto.desktop"
     check "Files of the user are saved on Hyprland"
 
     # --- copies of the autostart files: what is in the file, where it starts before and after, for Fcitx5 and for Punto
@@ -253,6 +256,7 @@ EOF
     # A link to /dev/null hides it too.
     fresh; as_tester mkdir -p "$home/.config/autostart"; as_tester ln -s /dev/null "$home/.config/autostart/org.fcitx.Fcitx5.desktop"
     run "$QUICK"; exits 0; make_units; want starts_in Hyprland "$FCITX_UNIT"; want_not starts_in KDE "$FCITX_UNIT"; want test -c /dev/null
+    want test -e "$(backups)/.config/autostart/org.fcitx.Fcitx5.desktop"
     check "Hidden autostart file of Fcitx5 is replaced"
     problems=("${all_punto[@]}")
     check "Own autostart file of Punto keeps its desktops"
@@ -289,11 +293,13 @@ EOF
     rm "$ADDON"
     check "Works at once in Hyprland - in a session of stubs"
 
-    for change in signal 'second signal' error output 'hidden copy'; do
+    touch "$ADDON"
+    for change in signal 'second signal' 'late signal' error output 'hidden copy'; do
         fresh; new_session running; echo old | put_file "$home/.config/fcitx5/config"
         case $change in
             signal) touch /tmp/session/interrupt ;;
             'second signal') touch /tmp/session/interrupt /tmp/session/interrupt2 ;;
+            'late signal') touch /tmp/session/late ;;
             error) as_tester touch "$home/.local" ;;
             'hidden copy') # there is no unit yet when the signal comes
                 touch /tmp/session/interrupt /tmp/session/broken
@@ -306,9 +312,17 @@ EOF
             run "${LIVE[@]}"; fails; says "run the script again"
         fi
         want test -e /tmp/session/fcitx5; want_not test -e /tmp/session/interrupt
+        # Otherwise the next run would find everything in place and leave the tray program off.
+        [[ ! -e $home/$DROP_IN ]] || want test -e /tmp/session/punto
         [[ ${#problems[@]} -eq 0 ]] || problem "in the case: $change"
     done
+    rm "$ADDON"
     check "Interrupted Hyprland run starts Fcitx5 again"
+
+    ready; new_session running; touch /tmp/session/broken; global_keys us '' grp:toggle; echo old | put_file "$home/.config/fcitx5/config"
+    run "${LIVE[@]}"; exits 0; says "still missing"; says "Fcitx5 did not start"
+    global_keys us '' ''; run "${LIVE[@]}"; exits 0; says "Fcitx5 did not start"; says_not "Fcitx5 is running"
+    check "Works at once in Hyprland - a failed start is reported"
 
     for change in running stopped; do
         ready; new_session "$change"; touch "$ADDON"; first=$(state "$home")
@@ -355,9 +369,10 @@ hl.on("hyprland.start", function ()
 end)
 hl.bind("SUPER + P", hl.dsp.exec_cmd("punto"))
 hl.exec_cmd("fcitx5-remote -o")
+hl.exec_cmd("pkill -x punto; systemctl --user stop punto")
 EOF
     new_session running; run "${LIVE[@]}"; all_ready; says "no longer needed"; says "hyprland.lua:3"; says "hyprland.lua:4"
-    for file in 2 6 8 9; do says_not "hyprland.lua:$file"; done
+    for file in 2 6 8 9 10; do says_not "hyprland.lua:$file"; done
     check "Start by the user stays harmless - the lines are named"
 
     # -------------------------------------------------------------------------------------------------------------- the missing steps
@@ -404,6 +419,8 @@ EOF
     ready; new_session running; global_keys us,ru '' grp:toggle; echo 'my-second-keyboard|us||grp:toggle' >>/tmp/session/keyboards
     run "${LIVE[@]}"; one_missing; says "1 step"; says_not my-second-keyboard
     check "Harmful keyboard settings are named"
+    # Two settings in one line, read without a session.
+    ready; echo 'hl.config({ input = { kb_layout = "us" } }) hl.device({ kb_layout = "ru" })' | lua; run "$QUICK"; exits 0; says "still missing"; says 'now "ru"'
     problems=("${harmless[@]}")
     ready; new_session running; echo 'my-second-keyboard|us,ru||compose:ralt' >>/tmp/session/keyboards; run "${LIVE[@]}"; all_ready; says_not my-second
     check "Harmless keyboard settings are not named"
@@ -447,6 +464,8 @@ harmful|.profile|export GTK_IM_MODULE=fcitx
 harmful|.bash_profile|  export GTK_IM_MODULE='fcitx'
 harmful|.zprofile|GTK_IM_MODULE=ibus; export GTK_IM_MODULE
 harmful|/etc/environment|GTK_IM_MODULE=fcitx
+harmful|.profile|GTK_IM_MODULE=wayland GTK_IM_MODULE=fcitx
+harmless|.profile|export QT_IM_MODULE=fcitx # GTK_IM_MODULE=fcitx breaks things
 harmless|.config/hypr/hyprland.lua|hl.env("GTK_IM_MODULE", "wayland") hl.env("QT_IM_MODULE", "fcitx")
 harmless|.config/hypr/hyprland.lua|-- hl.env("GTK_IM_MODULE", "fcitx")
 harmless|.config/environment.d/im.conf|GTK_IM_MODULE=wayland
@@ -471,9 +490,12 @@ EOF
     ready; new_session running; bound 0 Pause; printf 'hl.bind("Pause", x)\n' | lua; run "$QUICK"; exits 0; says_not "binding on"
     ready; new_session running; printf '[ConvertKeys]\n0=Control+Alt+F12\n' | put_file "$home/.config/fcitx5/conf/punto.conf"
     bound 12 F12; run "${LIVE[@]}"; one_missing; says "Ctrl+Alt+F12"
-    # A binding that switches the layout of Hyprland does harm when there is a second one.
-    ready; new_session running; global_keys us,ru '' ''; printf 'local x\nhl.bind("SUPER + F1", hl.dsp.exec_cmd("hyprctl switchxkblayout all next"))\n' | lua
-    bound 64 F1; run "${LIVE[@]}"; one_missing; says "hyprland.lua:2"; says "switches the layout"
+    # A binding that switches the layout of Hyprland does harm when there is a second one. It may stand in one line, in two, or in a function.
+    for change in '' '\n  ' ' function ()\n  hl.notify(")")\n '; do
+        ready; new_session running; global_keys us,ru '' ''; bound 64 F1
+        printf "local x\nhl.bind(\"SUPER + F1\",$change hl.dsp.exec_cmd(\"hyprctl switchxkblayout all next\"))\nhl.bind(\"F2\", x)\n" | lua
+        run "${LIVE[@]}"; one_missing; says "hyprland.lua:2"; says_not "hyprland.lua:5"; says "switches the layout"
+    done
     check "Harmful key binding is named"
 
     ready; new_session running; bound 64 SPACE; run "${LIVE[@]}"; all_ready; says "binding on Super+Space"; says "press Left Ctrl+Shift."; says_not "or Super+Space"
@@ -506,7 +528,10 @@ EOF
     first=$(state "$home"); : >/tmp/session/log; run "${LIVE[@]}"; all_ready; says "Everything is set up already"; still "$home" "$first"; is "$(cat /tmp/session/log)" ''
     check "Another run confirms the edit - in a session of stubs"
 
-    problems=("${unchanged[@]}")
+    # A file that nobody may read, and a user manager that does not answer.
+    ready; new_session running; echo x | lua secret.lua; chmod 000 "$home/.config/hypr/secret.lua"; rm /tmp/session/manager
+    run "${LIVE[@]}"; all_ready
+    problems+=("${unchanged[@]}")
     check "Hyprland configuration is not changed"
     exit "$failed"
 }
