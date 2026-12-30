@@ -54,7 +54,9 @@ make_hyprland_stubs() {
     stub /opt/session/hyprctl '[ -e /tmp/session/hyprland ] || exit 4
 case "$*" in
     version) echo "Hyprland $(cat /tmp/session/version) built from branch main at commit 0123 clean (a message)." ;;
-    "getoption input:"*) printf "str: %s\nset: true\n" "$(cat "/tmp/session/${2#input:}")" ;;
+    # With hyprland.conf an empty value is shown as [[EMPTY]].
+    "getoption input:"*) value=$(cat "/tmp/session/${2#input:}"); [ -n "$value" ] || [ ! -e /tmp/session/empty ] || value="[[EMPTY]]"
+        printf "str: %s\nset: true\n" "$value" ;;
     devices) printf "mice:\n\tMouse at 1:\n\t\ta-mouse\n\t\t\tdefault speed: 0.00000\n\n\nKeyboards:\n"
         while IFS="|" read -r name layout variant options; do
             printf "\tKeyboard at 2:\n\t\t%s\n\t\t\trules: r \"\", m \"\", l \"%s\", v \"%s\", o \"%s\"\n" "$name" "$layout" "$variant" "$options"
@@ -591,7 +593,10 @@ EOF
 }
 
 # ---------------------------------------------------------------------------------------------------- the formats of the configuration
-use_version() { echo "$1" >/tmp/version; [[ ! -d /tmp/session ]] || echo "$1" >/tmp/session/version; }
+use_version() { # the older ones answer with [[EMPTY]]
+    echo "$1" >/tmp/version; [[ ! -d /tmp/session ]] || echo "$1" >/tmp/session/version
+    case $1 in 0.5[3-6].*) touch /tmp/session/empty ;; esac
+}
 
 part_formats() {
     local version files expected first change line options
