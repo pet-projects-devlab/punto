@@ -1,7 +1,7 @@
 # Installs Fcitx5 on Arch Linux with Hyprland and sets it up for Punto.
 #
 # Fcitx5 and, when it is installed, the tray program of Punto then start at every login to Hyprland, also in the session managed by
-# uwsm. The script never changes your Hyprland configuration. When a keyboard setting or a key binding there, or the variable
+# uwsm; a bar with a tray shows the flag of the layout. The script never changes your Hyprland configuration. When a keyboard setting or a key binding there, or the variable
 # GTK_IM_MODULE, keeps Punto from working, it prints what to change: make the change, then run the script again to check it.
 #
 # Run it as your normal user in a terminal of the Hyprland session (not as root, not with sudo):
