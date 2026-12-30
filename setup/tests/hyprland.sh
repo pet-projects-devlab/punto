@@ -124,7 +124,7 @@ logged() { grep -nF -- "$1" /tmp/session/log | head -n 1 | cut -d: -f1; }
 before() { [[ -n $(logged "$1") && -n $(logged "$2") && $(logged "$1") -lt $(logged "$2") ]] || problem "not in this order: $1, $2"; }
 
 # A home folder where everything is set up already: a copy of the first one.
-ready() { rm -rf /home/tester/case; new_home /home/tester/case; cp -a /home/tester/.config /home/tester/.local "$home/"; }
+ready() { rm -rf /home/tester/case; new_home /home/tester/case; cp -a /home/tester/.config /home/tester/.local "$home/"; [[ ! -e /home/tester/.xinputrc ]] || cp -a /home/tester/.xinputrc "$home/"; }
 fresh() { rm -rf /home/tester/case; new_home /home/tester/case; }
 conf() { put_file "$home/.config/hypr/${1:-hyprland.conf}"; }
 lua() { put_file "$home/.config/hypr/${1:-hyprland.lua}"; }

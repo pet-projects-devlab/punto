@@ -28,21 +28,24 @@ copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 fresh_copy() { rm -rf "$copy/setup"; cp -r "$setup" "$copy/setup"; }
 
-refused() { # expected name
-    local out
-    if out=$(bash "$copy/setup/generate.sh" --check 2>&1); then problem "the check accepted a wrong $1"; fi
-    grep -qF "$1" <<<"$out" || problem "the check does not name $1: $out"
+refused() { # expected names
+    local out name
+    if out=$(bash "$copy/setup/generate.sh" --check 2>&1); then problem "the check accepted a wrong $*"; fi
+    for name in "$@"; do grep -qF "$name" <<<"$out" || problem "the check does not name $name: $out"; done
 }
 
+names=()
+for script in "$setup"/fcitx5-setup-*.sh; do names+=("$(basename "$script")"); done
+[[ ${#names[@]} -eq 12 ]] || problem "${#names[@]} scripts instead of 12"
+# One wrong script is enough; all of them at once show that each is looked at.
 fresh_copy
-for script in "$setup"/fcitx5-setup-*.sh; do
-    name=$(basename "$script")
-    printf ' ' >>"$copy/setup/$name"
-    refused "$name"
-    rm "$copy/setup/$name"
-    refused "$name"
-    cp "$script" "$copy/setup/$name"
-done
+printf ' ' >>"$copy/setup/${names[-1]}"
+refused "${names[-1]}"
+for script in "${names[@]}"; do printf ' ' >>"$copy/setup/$script"; done
+refused "${names[@]}"
+for script in "${names[@]}"; do rm "$copy/setup/$script"; done
+refused "${names[@]}"
+fresh_copy
 touch "$copy/setup/fcitx5-setup-other.sh"
 refused fcitx5-setup-other.sh
 

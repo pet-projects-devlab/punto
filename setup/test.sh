@@ -89,6 +89,7 @@ test_distro() { # name, parts
     if [[ $name == *-hyprland ]]; then
         podman cp "$here/tests/hyprland.sh" "$container:/root/hyprland.sh"
         podman cp "$here/tests/hyprland-${name%-hyprland}.sh" "$container:/root/hyprland-distro.sh"
+        [[ $name != debian-* ]] || podman cp "$here/src/debian.sh" "$container:/root/kde-xinputrc"
         test_parts "$name" "$container" "$image-ready" "${@:2}" || status=1
     else
         podman exec "$container" bash /root/test.sh --inside "$name" || status=1
@@ -190,9 +191,9 @@ still() { # folder, its earlier state
 
 # A session start of Debian with the real files of im-config, for the user of $home: prints the input method variables of the session and
 # "fcitx5 -d" when im-config starts it. An X session starts under "set -e".
-im_config_session() { # wayland or x11
+im_config_session() { # wayland or x11, desktop
     rm -f /tmp/im-config-starts
-    as_tester "XDG_SESSION_TYPE=$1" sh -e -c 'STARTUP=/bin/true
+    as_tester "XDG_SESSION_TYPE=$1" "XDG_CURRENT_DESKTOP=${2:-KDE}" sh -e -c 'STARTUP=/bin/true
 case $XDG_SESSION_TYPE in
     wayland) set +e; . /etc/profile.d/im-config_wayland.sh; STARTUP="env IM_CONFIG_CHECK_ENV=1 im-launch true" ;;
     *) . /etc/X11/Xsession.d/70im-config_launch ;;
