@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Tests of the setup scripts: every script runs in a clean container of its distribution, without a desktop session.
 #
-# Usage: setup/test.sh <ubuntu|debian|fedora|opensuse|arch|manjaro|all>
+# Usage: setup/test.sh <ubuntu|debian|fedora|opensuse|arch|manjaro|arch-hyprland|all>
+#
+# The scenarios of arch-hyprland are in setup/tests/hyprland.sh, those of the others here.
 #
 # Needs podman. Only the one script is copied to the home folder of the user `tester`, who has sudo without a password.
 # Every check prints "PASS: <scenario>" or "FAIL: <scenario>"; any FAIL makes the exit code non-zero. `all` tests the
 # distributions at the same time and keeps one log for each in build/setup-tests/.
 set -euo pipefail
 
-readonly DISTROS=(ubuntu debian fedora opensuse arch manjaro)
+readonly DISTROS=(ubuntu debian fedora opensuse arch manjaro arch-hyprland)
 here=$(cd "$(dirname "$0")" && pwd)
 
 # ------------------------------------------------------------------------------------------------ outside: the containers
@@ -18,7 +20,7 @@ usage() {
     exit 2
 }
 
-# The image of the distribution with its packages up to date and with what every KDE Plasma installation has.
+# The image of the distribution with its packages up to date and with what every KDE Plasma installation has, or with Hyprland.
 containerfile() {
     local user='RUN useradd -m tester && echo "tester ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester'
     case $1 in
@@ -26,7 +28,7 @@ containerfile() {
         debian) echo 'FROM docker.io/library/debian:13' ;;
         fedora) echo 'FROM registry.fedoraproject.org/fedora:45' ;;
         opensuse) echo 'FROM registry.opensuse.org/opensuse/tumbleweed:latest' ;;
-        arch) echo 'FROM docker.io/library/archlinux:latest' ;;
+        arch | arch-hyprland) echo 'FROM docker.io/library/archlinux:latest' ;;
         manjaro) echo 'FROM docker.io/manjarolinux/base:latest' ;;
     esac
     # A new day gets new packages, a second run on the same day uses the cache.
@@ -49,6 +51,7 @@ containerfile() {
             echo 'RUN pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils'
             ;;
         arch) echo 'RUN echo $DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils' ;;
+        arch-hyprland) echo 'RUN echo $DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo hyprland procps-ng gawk diffutils' ;;
     esac
     echo "$user"
 }
@@ -60,6 +63,7 @@ test_distro() {
     container=$(podman run -d --rm --init "$image" sleep 1800)
     podman cp "$script" "$container:/home/tester/"
     podman cp "$here/test.sh" "$container:/root/test.sh"
+    podman cp "$here/tests/hyprland.sh" "$container:/root/hyprland.sh"
     podman exec "$container" bash /root/test.sh --inside "$distro" || status=1
     podman kill "$container" >/dev/null
     return "$status"
@@ -108,14 +112,14 @@ put_file() { as_tester mkdir -p "$(dirname "$1")" </dev/null; as_tester tee "$1"
 packages() {
     case $distro in
         ubuntu | debian) dpkg-query -W ;;
-        arch | manjaro) pacman -Q ;;
+        arch* | manjaro) pacman -Q ;;
         *) rpm -qa | sort ;;
     esac
 }
 installed() {
     case $distro in
         ubuntu | debian) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
-        arch | manjaro) pacman -Q "$1" ;;
+        arch* | manjaro) pacman -Q "$1" ;;
         *) rpm -q "$1" ;;
     esac
 }
@@ -673,7 +677,10 @@ EOF
 
 [[ $# -ge 1 ]] || usage
 case $1 in
-    --inside) inside "$2" ;;
+    --inside)
+        [[ $2 != *-hyprland ]] || . /root/hyprland.sh
+        inside "$2"
+        ;;
     all)
         logs=$here/../build/setup-tests
         mkdir -p "$logs"

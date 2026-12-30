@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Setup scripts match their sources: the committed scripts equal the generated ones, and the check names a script
 # that differs, that is missing, or that has no source.
+# Hyprland script has no KDE parts: the generator leaves them out of it, and no script holds a marker line.
 set -euo pipefail
 
 setup=$(cd "$(dirname "$0")/.." && pwd)
 bash "$setup/generate.sh" --check
+
+for script in "$setup"/fcitx5-setup-*.sh; do
+    ! grep -nE '^[[:space:]]*#[{}]' "$script" || { echo "$(basename "$script") holds a marker line" >&2; exit 1; }
+done
+hyprland=$setup/fcitx5-setup-arch-hyprland.sh
+[[ -f $hyprland ]] || { echo "$(basename "$hyprland") is missing" >&2; exit 1; }
+! grep -niE 'kwin|kwriteconfig6|kreadconfig6|kxkbrc|plasma' "$hyprland" || { echo "the Hyprland script has parts for KDE" >&2; exit 1; }
 
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
