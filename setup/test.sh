@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Tests of the setup scripts: every script runs in a clean container of its distribution, without a desktop session.
 #
-# Usage: setup/test.sh <ubuntu|debian|fedora|opensuse|arch|manjaro|arch-hyprland|all>
+# Usage: setup/test.sh <name>|all, where name is ubuntu, debian, fedora, opensuse, arch or manjaro, or one of them with -hyprland
 #
-# The scenarios of arch-hyprland are in setup/tests/hyprland.sh, those of the others here.
+# The scenarios of the scripts for Hyprland are in setup/tests/hyprland.sh, those of one distribution in setup/tests/hyprland-<distro>.sh. Their
+# parts run at the same time, each in its own container; "setup/test.sh <name>-hyprland PART..." runs only these, see PARTS below.
+#
+# PUNTO_TEST_CPUS is the number of processors for one target; without it a target gets its share of all but two.
 #
 # Needs podman. Only the one script is copied to the home folder of the user `tester`, who has sudo without a password.
 # Every check prints "PASS: <scenario>" or "FAIL: <scenario>"; any FAIL makes the exit code non-zero. `all` tests the
 # distributions at the same time and keeps one log for each in build/setup-tests/.
 set -euo pipefail
 
-readonly DISTROS=(ubuntu debian fedora opensuse arch manjaro arch-hyprland)
+readonly SYSTEMS=(ubuntu debian fedora opensuse arch manjaro)
+readonly DISTROS=("${SYSTEMS[@]}" "${SYSTEMS[@]/%/-hyprland}")
 here=$(cd "$(dirname "$0")" && pwd)
 
 # ------------------------------------------------------------------------------------------------ outside: the containers
@@ -21,14 +25,15 @@ usage() {
 }
 
 # The image of the distribution with its packages up to date and with what every KDE Plasma installation has, or with Hyprland.
-containerfile() {
+containerfile() { # name
     local user='RUN useradd -m tester && echo "tester ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/tester && chmod 440 /etc/sudoers.d/tester'
-    case $1 in
+    local system=${1%-hyprland}
+    case $system in
         ubuntu) echo 'FROM docker.io/library/ubuntu:26.04' ;;
         debian) echo 'FROM docker.io/library/debian:13' ;;
         fedora) echo 'FROM registry.fedoraproject.org/fedora:45' ;;
         opensuse) echo 'FROM registry.opensuse.org/opensuse/tumbleweed:latest' ;;
-        arch | arch-hyprland) echo 'FROM docker.io/library/archlinux:latest' ;;
+        arch) echo 'FROM docker.io/library/archlinux:latest' ;;
         manjaro) echo 'FROM docker.io/manjarolinux/base:latest' ;;
     esac
     # A new day gets new packages, a second run on the same day uses the cache.
@@ -39,33 +44,81 @@ containerfile() {
             # im-config logs with systemd-cat, which fails without the journal of a running system.
             echo 'RUN rm /usr/bin/systemd-cat'
             ;;
-        fedora)
+        ubuntu-hyprland)
+            echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo systemd procps hyprland'
+            echo 'RUN rm /usr/bin/systemd-cat'
+            ;;
+        debian-hyprland)
+            echo 'RUN echo "deb http://deb.debian.org/debian trixie-backports main" >/etc/apt/sources.list.d/backports.list'
+            echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo systemd procps'
+            echo 'RUN DEBIAN_FRONTEND=noninteractive apt-get install -y -t trixie-backports hyprland && rm /usr/bin/systemd-cat'
+            ;;
+        fedora*)
             # The mirrors of this repository often fail in containers; nothing here needs it.
             echo 'RUN echo $DAY && sed -i "s/^enabled=1/enabled=0/" /usr/share/dnf5/repos.d/fedora-cisco-openh264.repo'
-            echo 'RUN dnf install -y sudo kf6-kconfig systemd procps-ng gawk findutils diffutils'
+            case $1 in
+                fedora) echo 'RUN dnf install -y sudo kf6-kconfig systemd procps-ng gawk findutils diffutils' ;;
+                *) echo 'RUN dnf install -y sudo systemd procps-ng gawk findutils diffutils "dnf5-command(copr)" && dnf copr enable -y sdegler/hyprland && dnf install -y hyprland' ;;
+            esac
             ;;
-        opensuse) echo 'RUN echo $DAY && zypper -n refresh && zypper -n dup && zypper -n install sudo kf6-kconfig systemd procps gawk findutils diffutils shadow' ;;
-        manjaro)
+        opensuse*) echo "RUN echo \$DAY && zypper -n refresh && zypper -n dup && zypper -n install sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kf6-kconfig) systemd procps gawk findutils diffutils shadow" ;;
+        manjaro*)
             # The image is months old: its keyring must come first.
             echo 'RUN echo $DAY && pacman -Sy --noconfirm archlinux-keyring manjaro-keyring && pacman-key --populate && pacman -Su --noconfirm'
-            echo 'RUN pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils'
+            echo "RUN pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig) procps-ng gawk diffutils"
             ;;
-        arch) echo 'RUN echo $DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo kconfig procps-ng gawk diffutils' ;;
-        arch-hyprland) echo 'RUN echo $DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo hyprland procps-ng gawk diffutils' ;;
+        arch*) echo "RUN echo \$DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig) procps-ng gawk diffutils" ;;
     esac
     echo "$user"
 }
 
-test_distro() {
-    local distro=$1 script=$here/fcitx5-setup-$1.sh image=localhost/punto-setup-test:$1 container status=0
+# Processors for one target; the parts of it that run at the same time share them.
+cpus=${PUNTO_TEST_CPUS:-$(($(nproc) > 3 ? $(nproc) - 2 : 1))}
+
+new_container() { # image, how many run at the same time
+    podman run -d --rm --init --cpus "$(awk "BEGIN { printf \"%.2f\", $cpus / $2 }")" "$1" sleep 1800
+}
+
+test_distro() { # name, parts
+    local name=$1 script=$here/fcitx5-setup-$1.sh image=localhost/punto-setup-test:$1 container status=0
     [[ -f $script ]] || { echo "FAIL: Script works as a single file ($(basename "$script") is missing)"; return 1; }
-    containerfile "$distro" | podman build -q --build-arg "DAY=$(date +%F)" -t "$image" -f - "$here/tests" >/dev/null
-    container=$(podman run -d --rm --init "$image" sleep 1800)
+    containerfile "$name" | podman build -q --cpu-period 100000 --cpu-quota "$((cpus * 100000))" --build-arg "DAY=$(date +%F)" -t "$image" -f - "$here/tests" >/dev/null
+    container=$(new_container "$image" 1)
     podman cp "$script" "$container:/home/tester/"
     podman cp "$here/test.sh" "$container:/root/test.sh"
-    podman cp "$here/tests/hyprland.sh" "$container:/root/hyprland.sh"
-    podman exec "$container" bash /root/test.sh --inside "$distro" || status=1
+    if [[ $name == *-hyprland ]]; then
+        podman cp "$here/tests/hyprland.sh" "$container:/root/hyprland.sh"
+        podman cp "$here/tests/hyprland-${name%-hyprland}.sh" "$container:/root/hyprland-distro.sh"
+        test_parts "$name" "$container" "$image-ready" "${@:2}" || status=1
+    else
+        podman exec "$container" bash /root/test.sh --inside "$name" || status=1
+    fi
     podman kill "$container" >/dev/null
+    return "$status"
+}
+
+# The first part installs the packages; every other part starts from the state after it, in a container of its own.
+readonly PARTS=(files copies session punto keyboard variables bindings formats start own)
+test_parts() { # name, container, image for the state after the first part, parts
+    local part logs status=0 parts=("${@:4}")
+    [[ ${#parts[@]} -gt 0 ]] || parts=("${PARTS[@]}")
+    local -A containers=() pids=()
+    podman exec "$2" bash /root/test.sh --inside "$1" first || status=1
+    podman commit -q "$2" "$3" >/dev/null
+    logs=$(mktemp -d)
+    for part in "${parts[@]}"; do
+        containers[$part]=$(new_container "$3" "${#parts[@]}")
+        podman exec "${containers[$part]}" bash /root/test.sh --inside "$1" "$part" >"$logs/$part" 2>&1 &
+        pids[$part]=$!
+    done
+    for part in "${parts[@]}"; do
+        wait "${pids[$part]}" || status=1
+        podman kill "${containers[$part]}" >/dev/null
+        grep -vx "end of $part" "$logs/$part" || true
+        grep -qx "end of $part" "$logs/$part" || { echo "FAIL: the part $part stopped before its end"; status=1; }
+    done
+    rm -rf "$logs"
+    podman rmi -f "$3" >/dev/null
     return "$status"
 }
 
@@ -111,15 +164,15 @@ put_file() { as_tester mkdir -p "$(dirname "$1")" </dev/null; as_tester tee "$1"
 
 packages() {
     case $distro in
-        ubuntu | debian) dpkg-query -W ;;
-        arch* | manjaro) pacman -Q ;;
+        ubuntu* | debian*) dpkg-query -W ;;
+        arch* | manjaro*) pacman -Q ;;
         *) rpm -qa | sort ;;
     esac
 }
 installed() {
     case $distro in
-        ubuntu | debian) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
-        arch* | manjaro) pacman -Q "$1" ;;
+        ubuntu* | debian*) [[ $(dpkg-query -W -f '${Status}' "$1" 2>/dev/null) == 'install ok installed' ]] ;;
+        arch* | manjaro*) pacman -Q "$1" ;;
         *) rpm -q "$1" ;;
     esac
 }
@@ -679,12 +732,14 @@ EOF
 case $1 in
     --inside)
         [[ $2 != *-hyprland ]] || . /root/hyprland.sh
-        inside "$2"
+        inside "${@:2}"
         ;;
     all)
         logs=$here/../build/setup-tests
         mkdir -p "$logs"
+        export PUNTO_TEST_CPUS=$((cpus > ${#DISTROS[@]} ? cpus / ${#DISTROS[@]} : 1))
         for distro in "${DISTROS[@]}"; do
+            while [[ $(jobs -rp | wc -l) -ge $((cpus / PUNTO_TEST_CPUS)) ]]; do sleep 1; done
             bash "$here/test.sh" "$distro" >"$logs/$distro.log" 2>&1 &
             pids[$!]=$distro
         done
@@ -698,5 +753,5 @@ case $1 in
         done
         exit "$status"
         ;;
-    *) [[ " ${DISTROS[*]} " == *" $1 "* ]] || usage; test_distro "$1" ;;
+    *) [[ " ${DISTROS[*]} " == *" $1 "* ]] || usage; test_distro "$@" ;;
 esac
