@@ -303,6 +303,8 @@ elsewhere, or another program, can switch the layout unnoticed: look for those y
 
 - Checked with foot, Kate, Firefox, Chromium and an Electron program. Chromium and Electron need no start options.
 - X11 programs work when they talk to Fcitx5 over D-Bus; Chromium started as an X11 program was checked. In xterm Punto does not work.
+- Firefox may swap a space and the letter after it when both arrive while the browser is busy for a moment, for example when you type on very fast right after
+  **Pause**. This is a [known bug of GTK](https://gitlab.gnome.org/GNOME/gtk/-/issues/8431) and happens without Punto too, also on KDE. At normal typing speed it did not occur.
 - There is no layout name in the screen centre as on KDE; the flag in the bar shows the layout.
 
 ### GNOME (Ubuntu 26.04)
