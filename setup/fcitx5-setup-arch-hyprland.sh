@@ -18,7 +18,7 @@
 #   rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf
 #   grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
 #   systemctl --user daemon-reload
-# The files that it changed are in the backup folder that it named; copy them back from there.
+# The files that it changed are in the backup folder that it named; copy them back from there while Fcitx5 does not run.
 #
 # A file that has to change is first copied to ~/.config/fcitx5-setup-backup-<date>-<time>/. You can run the script again
 # at any time: when everything is set up already, it changes nothing. It does not upgrade the system and does not install Punto.

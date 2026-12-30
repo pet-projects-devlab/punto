@@ -8,8 +8,9 @@ hyprland-check.py part...
   hotkeys     10 times each hotkey in Kate: exactly one switch, the flag in the tray
   others      10 times each combination that must not switch, half of them in each layout
   PROGRAM     10 times each: a word converted, converted and undone and, but for foot, a selection and a number; PROGRAM is foot, kate,
-              firefox, chromium, electron, kate-qt (with QT_IM_MODULE=fcitx) or chromium-x11 (as an X11 program, only the word)
-  excluded:PROGRAM   the same with the program on the list of excluded programs: every line must fail but the plain typing
+              firefox, chromium, electron, kate-qt (with QT_IM_MODULE=fcitx) or chromium-x11 (as an X11 program, only the word);
+              PROGRAM/ACTION does only word, undo, selection or number
+  excluded:PROGRAM   the same with the program on the list of excluded programs: every line must fail
   exceptions  Chromium is excluded: 10 times nothing is converted there, 10 times foot converts
 Every repeated check prints "N of 10"; the exit code is non-zero when something failed.
 """
@@ -187,7 +188,11 @@ class Program:
 
     def close(self):
         os.killpg(self.process.pid, signal.SIGTERM)
-        self.process.wait()
+        try:
+            self.process.wait(3)
+        except subprocess.TimeoutExpired:       # it may ask whether to save
+            os.killpg(self.process.pid, signal.SIGKILL)
+            self.process.wait()
         wait(lambda: 'class' not in self.window(), 5)
 
 
@@ -296,7 +301,7 @@ def others(keyboard):
 SELECT = ('leftshift', 'home')
 ACTIONS = {     # text typed on US, keys, expected text, expected layout
     'word': ('ghbdtn', [('pause',)], 'привет', RU),
-    'undo': ('ghbdtn', [('pause',), 0.35, ('pause',)], 'ghbdtn', US),
+    'undo': ('ghbdtn', [('pause',), RU, 0.2, ('pause',)], 'ghbdtn', US),   # RU: the first Pause must have converted
     'selection': ('ghbdtn vbh', [0.15, SELECT, 0.2, ('leftshift', 'pause')], 'привет мир', RU),
     'number': ('247-23', [0.15, SELECT, 0.2, ('leftctrl', 'leftshift', 'pause')], 'Two hundred forty-seven dollars 23 cents', US),
 }
@@ -309,9 +314,12 @@ def act(program, action, expected=None):
     for i in range(COUNT):
         use(US)
         program.keyboard.type(text)
+        converted = True
         for step in steps:
             if isinstance(step, float):
                 time.sleep(step)
+            elif step == RU:
+                converted = wait(lambda: layout() == RU, 1)
             else:
                 program.keyboard.chord(*step)
         wait(lambda: layout() == end, 1)
@@ -319,19 +327,19 @@ def act(program, action, expected=None):
         if i == 0:
             screenshot(f'{program.name}-{action}')
         found = program.take(), layout()
-        if found == (result, end):
+        if converted and found == (result, end):
             good += 1
         else:
-            notes.append(f'{i + 1}: {found[0]!r}, {found[1]}')
+            notes.append(f'{i + 1}: {found[0]!r}, {found[1]}' + ('' if converted else ', the first Pause did nothing'))
     return good, notes
 
 
-def convert(keyboard, name):
+def convert(keyboard, name, only=None):
     program = Program(keyboard, name)
     window = program.window()
     print(f'    {name}: class {window.get("class")}, X11 program: {window.get("xwayland")}', flush=True)
     scenario = 'X11 program on Hyprland' if name == 'chromium-x11' else 'Punto converts on Hyprland'
-    for action in ACTIONS:
+    for action in [only] if only else ACTIONS:
         if (name == 'foot' and action in ('selection', 'number')) or (name == 'chromium-x11' and action != 'word'):
             continue
         good, notes = act(program, action)
@@ -386,5 +394,5 @@ for part in parts:
         with Excluded(part.partition(':')[2]):
             convert(keys, part.partition(':')[2])
     else:
-        convert(keys, part)
+        convert(keys, *part.split('/'))
 sys.exit(failures != 0)

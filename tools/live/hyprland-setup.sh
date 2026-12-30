@@ -26,11 +26,12 @@ usage() { sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0" >&2; exit 2; }
 script=fcitx5-setup-arch-hyprland.sh
 here=$(dirname "$0")
 
-# Commands started over ssh do not have the environment of the graphical session; Hyprland gives it to the systemd user manager.
+# Commands started over ssh do not have the environment of the graphical session, and the systemd user manager has only a part of it:
+# without XDG_SESSION_TYPE Chromium runs as an X11 program. So it is taken from Waybar, which Hyprland started like any other program.
 in_session='export XDG_RUNTIME_DIR=/run/user/$(id -u); export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-while read -r line; do case $line in WAYLAND_DISPLAY=*|DISPLAY=*|XDG_*=*|QT_*=*|GTK_*=*|XMODIFIERS=*|LANG=*|HYPRLAND_INSTANCE_SIGNATURE=*)
-export "$line";; esac; done < <(systemctl --user show-environment)
-instance=$(ls -t "$XDG_RUNTIME_DIR/hypr" 2>/dev/null | head -n 1); export HYPRLAND_INSTANCE_SIGNATURE=${HYPRLAND_INSTANCE_SIGNATURE:-$instance}'
+bar=$(pgrep -xo -u "$(id -u)" waybar) || { echo "Waybar does not run" >&2; exit 1; }
+while IFS= read -r -d "" line; do case $line in WAYLAND_DISPLAY=*|DISPLAY=*|XDG_*=*|QT_*=*|GTK_*=*|XMODIFIERS=*|LANG=*|HYPRLAND_INSTANCE_SIGNATURE=*)
+export "$line";; esac; done <"/proc/$bar/environ"'
 
 login() { # kind or nothing
     on_vm "kind=${1:-}"'
@@ -38,7 +39,7 @@ old=$(pgrep -xo "Hyprland|plasmashell" || true)
 [ -z "$kind" ] || sudo sed -i "s/^Session=.*/Session=$kind/" /etc/plasmalogin.conf.d/*.conf
 systemctl --user daemon-reload      # the user manager lives on while this connection does; a real login starts a new one
 sudo systemctl reset-failed plasmalogin; sudo systemctl restart plasmalogin
-for _ in $(seq 100); do new=$(pgrep -xo "Hyprland|plasmashell") && [ "$new" != "$old" ] && break; sleep 0.2; done
+for _ in $(seq 200); do new=$(pgrep -xo "Hyprland|plasmashell") && [ "$new" != "$old" ] && break; sleep 0.2; done
 [ -n "$new" ] && [ "$new" != "$old" ] || { echo "the session did not start" >&2; exit 1; }
 for _ in $(seq 25); do pgrep -x fcitx5 >/dev/null && break; sleep 0.2; done
 sleep 4'

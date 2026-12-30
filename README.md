@@ -245,10 +245,10 @@ systemctl --user daemon-reload
 ```
 
 To get your old files back too, end Fcitx5 and copy them from the backup folder, whose name the script printed. Put it in the place of
-the name here:
+the name here. The pause matters: Fcitx5 writes its settings when it ends.
 
 ```bash
-pkill -x fcitx5
+pkill -x fcitx5; sleep 3
 cp -r ~/.config/fcitx5-setup-backup-20261230-120000/. ~/
 ```
 
