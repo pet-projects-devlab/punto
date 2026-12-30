@@ -81,7 +81,8 @@ login() { # kind or nothing, "killed" or nothing
     local old new
     next_session "$1"
     old=$(desktop)
-    if [ "${2:-}" = killed ]; then pkill -KILL -x Hyprland; else log_out "$old"; fi
+    # start-hyprland of the newer versions would start a killed Hyprland again, without the configuration of the user.
+    if [ "${2:-}" = killed ]; then pkill -KILL -x "start-hyprland|Hyprland"; else log_out "$old"; fi
     for _ in $(seq 100); do new=$(desktop) && [ "$new" != "$old" ] && break; sleep 0.2; done
     [ -n "$new" ] && [ "$new" != "$old" ] || { echo "the session did not start" >&2; return 1; }
     programs_run
