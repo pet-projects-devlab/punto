@@ -18,7 +18,8 @@
 #   tools/live/hyprland-setup.sh DISTRO logins N [KIND [PAUSE]]
 #                                                       N times log out and at once in again, each time with the check "session" and, when Punto is
 #                                                       installed, "first" after PAUSE seconds (default: none)
-#   tools/live/hyprland-setup.sh DISTRO killed [KIND]   the same once, after Hyprland was killed instead of a logout
+#   tools/live/hyprland-setup.sh DISTRO killed [KIND]   the same once, after Hyprland was killed instead of a logout. Run `restart` before:
+#                                                       otherwise the login manager may start neither a session nor a greeter, also without the script
 #   tools/live/hyprland-setup.sh DISTRO hook on|off     start fcitx5 and punto in the configuration of Hyprland too
 #   tools/live/hyprland-setup.sh DISTRO format lua|conf use the example configuration in this format
 #   tools/live/hyprland-setup.sh DISTRO punto FILE...   install the packages of Punto

@@ -336,7 +336,8 @@ elsewhere, or another program, can switch the layout unnoticed: look for those y
 #### Limits on Hyprland
 
 - Checked with foot, Kate, Firefox and Chromium, on Arch Linux also with an Electron program. Chromium and Electron need no start options. On Ubuntu Chromium was not checked, it is a snap there.
-- In Chromium 156 of Debian 13 the hotkeys for the selection do nothing, because it does not report its text; **Pause** works.
+- In Chromium 156 of Debian 13 the hotkeys for the selection mostly do nothing on Hyprland, because it does not report its text there; the text and the layout stay as they were, and **Pause** works.
+  Started as an X11 program, `chromium --ozone-platform=x11`, it converts selections too. On KDE Plasma of the same system it does so without the option.
 - foot may very rarely lose a text that an input method sends while the screen changes at the same moment, so a converted word can vanish. Type it once more. This is a defect of foot and concerns every input method.
 - X11 programs work when they talk to Fcitx5 over D-Bus; Chromium started as an X11 program was checked. In xterm Punto does not work.
 - Firefox may swap a space and the letter after it when both arrive while the browser is busy for a moment, for example when you type on very fast right after
