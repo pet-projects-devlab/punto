@@ -1,0 +1,390 @@
+#!/usr/bin/python3
+"""Runs in the Hyprland session of the machine under test; started by hyprland-setup.sh.
+
+hyprland-check.py part...
+  session     one Fcitx5 process with the group keyboard-us, keyboard-ru and, when Punto is installed, Punto loaded and one tray program
+  flags       the tray items name the flag of both layouts and Punto, each with a screenshot flag-LAYOUT: only that one shows whether
+              the bar draws them
+  hotkeys     10 times each hotkey in Kate: exactly one switch, the flag in the tray
+  others      10 times each combination that must not switch, half of them in each layout
+  PROGRAM     10 times each: a word converted, converted and undone and, but for foot, a selection and a number; PROGRAM is foot, kate,
+              firefox, chromium, electron, kate-qt (with QT_IM_MODULE=fcitx) or chromium-x11 (as an X11 program, only the word)
+  excluded:PROGRAM   the same with the program on the list of excluded programs: every line must fail but the plain typing
+  exceptions  Chromium is excluded: 10 times nothing is converted there, 10 times foot converts
+Every repeated check prints "N of 10"; the exit code is non-zero when something failed.
+"""
+import http.server
+import json
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+from evdev import UInput, ecodes as e
+
+COUNT = 10
+HOME = pathlib.Path.home()
+SHOTS = HOME / 'shots'
+NAMES = {'keyboard-us': 'punto-flag-us', 'keyboard-ru': 'punto-flag-ru'}
+US, RU = NAMES
+SETTINGS = HOME / '.config/fcitx5/conf/punto.conf'
+URL = 'http://127.0.0.1:8099/'
+PAGE = b'''<meta charset=utf-8><textarea id=a autofocus style="width:90%;height:300px"></textarea><script>
+const send = () => fetch("/", {method: "POST", body: a.value}); a.focus(); a.oninput = send;
+onkeydown = e => { if (e.key == "Escape") { a.value = ""; send(); } }</script>'''
+failures = 0
+
+
+def output(*command):
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+
+
+def bus(*call):
+    """The answer of a D-Bus call. It never starts the program that is called."""
+    text = output('busctl', '--user', '--auto-start=no', '--json=short', *call)
+    return json.loads(text)['data'] if text else None
+
+
+def fcitx(method, *arguments):
+    return bus('call', 'org.fcitx.Fcitx5', '/controller', 'org.fcitx.Fcitx.Controller1', method, *arguments)
+
+
+def layout():
+    answer = fcitx('CurrentInputMethod')
+    return answer[0] if answer else ''
+
+
+def wait(condition, seconds=3.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def use(name):
+    fcitx('SetCurrentIM', 's', name)
+    wait(lambda: layout() == name)
+
+
+def report(name, good, total=COUNT, notes=()):
+    global failures
+    print(f'{"PASS" if good == total else "FAIL"}: {name}: {good} of {total}', flush=True)
+    for note in notes[:3]:
+        print('   ', note, flush=True)
+    failures += good != total
+
+
+class Keyboard:
+    """One device for the whole run: the compositor needs a moment to pick up a new one."""
+
+    def __init__(self):
+        self.device = UInput({e.EV_KEY: range(1, 249)}, name='punto-live-check')
+        time.sleep(1)
+
+    def event(self, name, value):
+        self.device.write(e.EV_KEY, e.ecodes['KEY_' + name.upper()], value)
+        self.device.syn()
+        time.sleep(0.02)
+
+    def chord(self, *names):
+        for name in names:
+            self.event(name, 1)
+        for name in reversed(names):
+            self.event(name, 0)
+
+    def type(self, text):
+        for c in text:
+            self.chord({' ': 'space', '-': 'minus'}.get(c, c))
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    value = ''
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html')
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def do_POST(self):
+        Page.value = self.rfile.read(int(self.headers['Content-Length'])).decode()
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *arguments):
+        pass
+
+
+class Program:
+    """A program with one empty text field; take() gives its text and empties it."""
+
+    def __init__(self, keyboard, name):
+        self.keyboard, self.name = keyboard, name
+        self.file = HOME / 'punto-check.txt'
+        self.file.write_text('')
+        self.web = name.startswith(('chromium', 'electron', 'firefox'))
+        environment = dict(os.environ)
+        if name.startswith('kate'):
+            command = ['kate', '-n', str(self.file)]
+            if name == 'kate-qt':
+                environment['QT_IM_MODULE'] = 'fcitx'
+        elif name.startswith('chromium'):
+            command = ['chromium', '--user-data-dir=/tmp/punto-chromium', '--no-first-run', '--password-store=basic', URL]
+            command[1:1] = ['--ozone-platform=x11'] if name == 'chromium-x11' else []
+        elif name == 'firefox':
+            os.makedirs('/tmp/punto-firefox', exist_ok=True)
+            command = ['firefox', '--profile', '/tmp/punto-firefox', '--no-remote', URL]
+        elif name == 'electron':
+            folder = HOME / 'punto-electron'
+            folder.mkdir(exist_ok=True)
+            (folder / 'package.json').write_text('{"name": "punto-electron", "main": "main.js"}')
+            (folder / 'main.js').write_text('const {app, BrowserWindow} = require("electron");'
+                                            f'app.whenReady().then(() => new BrowserWindow().loadURL("{URL}"))')
+            command = ['electron', str(folder)]
+        elif name == 'foot':
+            command = ['foot', 'sh', '-c', f'cat >{self.file}']
+        else:
+            sys.exit(__doc__)
+        self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
+        wait(lambda: 'class' in self.window(), 20)
+        time.sleep(4 if self.web else 1.5)
+        for _ in range(10):     # until the field takes text
+            keyboard.type('a')
+            if self.take():
+                break
+            time.sleep(1)
+
+    def window(self):
+        try:
+            return json.loads(output('hyprctl', '-j', 'activewindow'))
+        except ValueError:
+            return {}
+
+    def take(self):
+        if self.web:
+            time.sleep(0.15)
+            text = Page.value
+            self.keyboard.chord('esc')
+            wait(lambda: Page.value == '', 1)
+        elif self.name == 'foot':
+            old = len(self.file.read_text())
+            self.keyboard.chord('enter')
+            wait(lambda: len(self.file.read_text()) > old, 1)
+            text = self.file.read_text()[old:].rstrip('\n')
+        else:
+            old = self.file.stat().st_mtime_ns
+            self.keyboard.chord('leftctrl', 's')
+            wait(lambda: self.file.stat().st_mtime_ns != old, 1.5)
+            text = self.file.read_text().rstrip('\n')
+            self.keyboard.chord('leftctrl', 'a')
+            self.keyboard.chord('delete')
+        return text
+
+    def close(self):
+        os.killpg(self.process.pid, signal.SIGTERM)
+        self.process.wait()
+        wait(lambda: 'class' not in self.window(), 5)
+
+
+def tray_property(program, key):
+    """A property of the tray item whose Id begins with the name of the program."""
+    items = bus('get-property', 'org.kde.StatusNotifierWatcher', '/StatusNotifierWatcher', 'org.kde.StatusNotifierWatcher',
+                'RegisteredStatusNotifierItems') or []
+    for item in items:
+        name, _, path = item.partition('/')
+        identity = bus('get-property', name, '/' + path, 'org.kde.StatusNotifierItem', 'Id') or ''
+        if identity.lower().startswith(program):
+            return bus('get-property', name, '/' + path, 'org.kde.StatusNotifierItem', key)
+    return None
+
+
+def tray_icon():
+    return tray_property('fcitx', 'IconName')
+
+
+def screenshot(name):
+    SHOTS.mkdir(exist_ok=True)
+    subprocess.run(['grim', str(SHOTS / f'{name}.png')], capture_output=True, timeout=20)
+
+
+def session():
+    problems = []
+    installed = pathlib.Path('/usr/share/fcitx5/addon/punto.conf').exists()
+    for name, expected in (('fcitx5', 1), ('punto', int(installed))):
+        count = len(output('pgrep', '-u', str(os.getuid()), '-x', name).split())
+        if count != expected:
+            problems.append(f'{count} processes of {name} instead of {expected}')
+    group = fcitx('CurrentInputMethodGroup') or ['']
+    items = fcitx('InputMethodGroupInfo', 's', group[0]) or ['', []]
+    names = [item[0] for item in items[1]]
+    if names != [US, RU]:
+        problems.append(f'group {group[0]!r} has {names}')
+    if installed and not any(addon[0] == 'punto' and addon[5] for addon in (fcitx('GetAddonsV2') or [[]])[0]):
+        problems.append('Fcitx5 has not loaded Punto')
+    targets = output('systemctl', '--user', 'is-active', 'hyprland-session.target', 'xdg-desktop-autostart.target').split()
+    kind = {('active', 'inactive'): 'plain', ('inactive', 'active'): 'uwsm'}.get(tuple(targets), str(targets))
+    report(f'One Fcitx5 after a Hyprland login ({kind} session)', int(not problems), 1, problems)
+
+
+def flags(keyboard):
+    program = Program(keyboard, 'foot')
+    good, notes = 0, []
+    use(US)
+    for name, icon in NAMES.items():
+        shown = wait(lambda: layout() == name and tray_icon() == icon)
+        time.sleep(0.7)
+        screenshot(f'flag-{name}')
+        good += shown
+        notes += [] if shown else [f'{layout()}, icon {tray_icon()}']
+        keyboard.chord('leftctrl', 'leftshift')
+    report('Flag and icon show in a bar (whether it draws them: see the screenshots flag-*)', good, 2, notes)
+    if pathlib.Path('/usr/bin/punto').exists():
+        icon = tray_property('punto', 'ToolTip')
+        report('The tray has the icon of Punto', int(bool(icon)), 1, [repr(icon)])
+    program.close()
+
+
+def hotkeys(keyboard):
+    program = Program(keyboard, 'kate')
+    for keys, title in ((('leftctrl', 'leftshift'), 'Left Ctrl+Left Shift'), (('leftshift', 'leftctrl'), 'Left Shift+Left Ctrl'),
+                        (('leftmeta', 'space'), 'Super+Space')):
+        good, notes = 0, []
+        use(US)
+        for i in range(COUNT):
+            before = layout()
+            other = RU if before == US else US
+            keyboard.chord(*keys)
+            switched = wait(lambda: layout() == other)
+            icon = switched and wait(lambda: tray_icon() == NAMES[other])
+            time.sleep(0.4)     # a second switcher would switch back
+            if switched and icon and layout() == other:
+                good += 1
+            else:
+                notes.append(f'{i + 1}: {before} -> {layout()}, icon {tray_icon()}')
+        report(f'Hotkeys switch the layout on Hyprland ({title})', good, notes=notes)
+    text = program.take()
+    report('Hotkeys type nothing', int(text == ''), 1, [repr(text)] if text else [])
+    program.close()
+
+
+def others(keyboard):
+    program = Program(keyboard, 'kate')
+    use(US)
+    keyboard.chord('leftctrl', 'leftshift')     # the keys arrive: a hotkey does switch
+    report('A hotkey switches before the other combinations', int(wait(lambda: layout() == RU)), 1)
+    for keys in (('leftctrl', 'leftshift', 't'), ('leftctrl', 'leftshift', 'pause'), ('leftctrl', 'space'), ('leftshift',)):
+        good, notes = 0, []
+        for i in range(COUNT):
+            before = (US, RU)[i % 2]
+            use(before)
+            keyboard.chord(*keys)
+            time.sleep(0.4)
+            if layout() == before:
+                good += 1
+            else:
+                notes.append(f'{i + 1}: {before} -> {layout()}')
+        report(f'Other combinations do not switch on Hyprland ({"+".join(keys)})', good, notes=notes)
+        keyboard.chord('esc')
+    program.close()
+
+
+SELECT = ('leftshift', 'home')
+ACTIONS = {     # text typed on US, keys, expected text, expected layout
+    'word': ('ghbdtn', [('pause',)], 'привет', RU),
+    'undo': ('ghbdtn', [('pause',), 0.35, ('pause',)], 'ghbdtn', US),
+    'selection': ('ghbdtn vbh', [0.15, SELECT, 0.2, ('leftshift', 'pause')], 'привет мир', RU),
+    'number': ('247-23', [0.15, SELECT, 0.2, ('leftctrl', 'leftshift', 'pause')], 'Two hundred forty-seven dollars 23 cents', US),
+}
+
+
+def act(program, action, expected=None):
+    text, steps, result, end = ACTIONS[action]
+    result, end = expected or (result, end)
+    good, notes = 0, []
+    for i in range(COUNT):
+        use(US)
+        program.keyboard.type(text)
+        for step in steps:
+            if isinstance(step, float):
+                time.sleep(step)
+            else:
+                program.keyboard.chord(*step)
+        wait(lambda: layout() == end, 1)
+        time.sleep(0.25)
+        if i == 0:
+            screenshot(f'{program.name}-{action}')
+        found = program.take(), layout()
+        if found == (result, end):
+            good += 1
+        else:
+            notes.append(f'{i + 1}: {found[0]!r}, {found[1]}')
+    return good, notes
+
+
+def convert(keyboard, name):
+    program = Program(keyboard, name)
+    window = program.window()
+    print(f'    {name}: class {window.get("class")}, X11 program: {window.get("xwayland")}', flush=True)
+    scenario = 'X11 program on Hyprland' if name == 'chromium-x11' else 'Punto converts on Hyprland'
+    for action in ACTIONS:
+        if (name == 'foot' and action in ('selection', 'number')) or (name == 'chromium-x11' and action != 'word'):
+            continue
+        good, notes = act(program, action)
+        report(f'{scenario} ({name}, {action})', good, notes=notes)
+    program.close()
+
+
+class Excluded:
+    """The program is on the list of excluded programs while this lasts."""
+
+    def __init__(self, name):
+        self.name = {'kate': 'org.kde.kate', 'kate-qt': 'org.kde.kate', 'electron': 'punto-electron', 'chromium-x11': 'chromium'}.get(name, name)
+
+    def __enter__(self):
+        self.old = SETTINGS.read_text() if SETTINGS.exists() else None
+        SETTINGS.parent.mkdir(exist_ok=True)
+        SETTINGS.write_text((self.old or '') + f'\n[ExcludedPrograms]\n0={self.name}\n')
+        fcitx('ReloadAddonConfig', 's', 'punto')
+
+    def __exit__(self, *exception):
+        if self.old is None:
+            SETTINGS.unlink()
+        else:
+            SETTINGS.write_text(self.old)
+        fcitx('ReloadAddonConfig', 's', 'punto')
+
+
+def exceptions(keyboard):
+    with Excluded('chromium'):
+        program = Program(keyboard, 'chromium')
+        good, notes = act(program, 'word', ('ghbdtn', US))
+        report('Exceptions work on Hyprland (nothing is converted in the excluded Chromium)', good, notes=notes)
+        program.close()
+        program = Program(keyboard, 'foot')
+        good, notes = act(program, 'word')
+        report('Exceptions work on Hyprland (foot still converts)', good, notes=notes)
+        program.close()
+
+
+parts = sys.argv[1:]
+if not parts:
+    sys.exit(__doc__)
+keys = Keyboard() if parts != ['session'] else None
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 8099), Page)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+for part in parts:
+    if part == 'session':
+        session()
+    elif part in ('flags', 'hotkeys', 'others', 'exceptions'):
+        globals()[part](keys)
+    elif part.startswith('excluded:'):
+        with Excluded(part.partition(':')[2]):
+            convert(keys, part.partition(':')[2])
+    else:
+        convert(keys, part)
+sys.exit(failures != 0)

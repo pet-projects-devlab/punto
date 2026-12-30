@@ -11,7 +11,7 @@ readonly ADDON=/usr/share/fcitx5/addon/punto.conf
 # The units that systemd makes from the autostart files of $home are in /tmp/units after this.
 make_units() {
     rm -rf /tmp/units; mkdir -p /tmp/units; chown tester /tmp/units
-    as_tester "$GENERATOR" /tmp/units /tmp/units /tmp/units >/dev/null 2>&1 || true
+    as_tester PATH=/usr/local/bin:/usr/bin "$GENERATOR" /tmp/units /tmp/units /tmp/units >/dev/null 2>&1 || true
 }
 # Would the unit start in this desktop? The condition is the command that systemd runs before the start.
 starts_in() { # desktop, unit
@@ -381,8 +381,7 @@ EOF
         done
         [[ ${#problems[@]} -eq 0 ]] || problem "in the case: $layout|$variant|$options"
         if [[ -n $edits ]]; then harmful+=("${problems[@]}"); else harmless+=("${problems[@]}"); fi
-        still "$home" "$first"; [[ ${#problems[@]} -eq 0 ]] || unchanged+=("${problems[@]}")
-        problems=()
+        problems=(); still "$home" "$first"; unchanged+=("${problems[@]}"); problems=()
     done <<'EOF'
 us|||
 us,ru|||

@@ -1,24 +1,32 @@
 # What it does:
 #   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
+#{kde
 #   - selects Fcitx5 as the input method of KWin (System Settings -> Keyboard -> Virtual Keyboard);
 #   - leaves English (US) as the only KDE keyboard layout, and removes the keyboard options and changed shortcuts with which KDE
 #     switches layouts: Fcitx5 switches them from now on;
+#}kde
 #   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
 #   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the hotkeys that switch groups and the
 #     one on Left Shift alone;
 #   - uses one layout for all windows, without a popup near the input field;
+#{kde
 #   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes;
 #   - when Punto is installed and the running Fcitx5 has not loaded it, starts Fcitx5 again and starts the tray program of Punto.
 # A new login is needed only when Fcitx5 does not run at the end, for example outside a Wayland session; the script says so.
+#}kde
 #
+#{kde
 # Run it as your normal user inside the Plasma session (not as root, not with sudo):
 #   bash fcitx5-setup-<your distribution>.sh
+#}kde
 # A file that has to change is first copied to ~/.config/fcitx5-setup-backup-<date>-<time>/. You can run the script again
 # at any time: when everything is set up already, it changes nothing. It does not upgrade the system and does not install Punto.
 
 set -euo pipefail
 
+#{kde
 readonly STD_ENTRY=/usr/share/applications/org.fcitx.Fcitx5.desktop
+#}kde
 readonly DOWNLOADS=https://github.com/pet-projects-devlab/punto/releases
 readonly PUNTO_ADDON=/usr/share/fcitx5/addon/punto.conf
 
@@ -31,6 +39,7 @@ step() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
+#{kde
 # ---------------------------------------------------------------------------------------------- parts of the distributions
 # src/<distro>.sh sets PACKAGES and defines check_system and install_packages; it may replace the functions below.
 
@@ -39,6 +48,7 @@ extra_differs() { return 1; }   # is something of extra_setup missing?
 extra_setup() { :; }
 extra_final() { :; }             # more lines of the closing message
 
+#}kde
 # --------------------------------------------------------------------------------------------------------------- the system
 
 os_field() { # name: a field of /etc/os-release
@@ -47,11 +57,14 @@ os_field() { # name: a field of /etc/os-release
 
 check_common() {
     [ "$(id -u)" -ne 0 ] || die "run this script as your normal user, not as root and not with sudo."
+#{kde
     if ! command -v kwriteconfig6 >/dev/null || ! command -v kreadconfig6 >/dev/null; then
         die "KDE Plasma 6 is needed: kwriteconfig6 or kreadconfig6 was not found."
     fi
+#}kde
 }
 
+#{kde
 check_variables() {
     local name
     [ "${XDG_SESSION_TYPE:-}" = wayland ] || return 0
@@ -63,12 +76,15 @@ check_variables() {
 }
 
 kwin_runs() { pgrep -u "$(id -u)" -x kwin_wayland >/dev/null; }
+#}kde
 fcitx_runs() { pgrep -u "$(id -u)" -x fcitx5 >/dev/null; }
+#{kde
 fcitx_runs_under_kwin() {
     local pid
     pid=$(pgrep -u "$(id -u)" -o -x fcitx5) || return 1
     [ "$(ps -o comm= -p "$(ps -o ppid= -p "$pid" | tr -d ' ')")" = kwin_wayland ]
 }
+#}kde
 
 # ------------------------------------------------------------------------------------------------------- files and backup
 
@@ -129,7 +145,9 @@ file_differs() { # index in FILES
     case $target in
         "$CFG/fcitx5/profile") ! same_profile "$wanted" "$target" ;;
         "$CFG/fcitx5/config") ! same_config "$wanted" "$target" ;;
+#{kde
         "$POPUP") ! cmp -s "$wanted" "$target" || [ ! -x "$target" ] ;;
+#}kde
         *) ! cmp -s "$wanted" "$target" ;;
     esac
 }
@@ -143,9 +161,12 @@ write_files() {
         mkdir -p "$(dirname "$target")"
         cat "$(wanted_copy "$i")" >"$target"
     done
+#{kde
     chmod +x "$POPUP"
+#}kde
 }
 
+#{kde
 # ------------------------------------------------------------------------------------------------------------ KDE settings
 
 setting() { kreadconfig6 --file "$1" --group "$2" --key "$3"; } # file, group, key
@@ -267,8 +288,10 @@ select_entry() { # entry or nothing; a running KWin starts or stops the input me
     write_setting kwinrc Wayland InputMethod "$1"
 }
 
+#}kde
 # ------------------------------------------------------------------------------------------------------- stop and start
 
+#{kde
 # Fcitx5 writes its profile when it ends, so it must not run while its files change. KWin starts and stops it.
 stop_fcitx() {
     # The popup service asks Fcitx5 for the layout.
@@ -284,13 +307,16 @@ start_fcitx() {
     fi
     start_service
 }
+#}kde
 fcitx_stopped() { ! fcitx_runs; }
+#{kde
 kill_fcitx() { # one that KWin did not start
     fcitx_runs || return 0
     pkill -u "$(id -u)" -x fcitx5 || true
     wait_for 5 fcitx_stopped || die "Fcitx5 does not stop. Log out, log in and start this script again."
 }
 
+#}kde
 wait_for() { # seconds, command with its arguments
     local i
     for ((i = $1 * 4; i > 0; i--)); do
@@ -302,6 +328,7 @@ wait_for() { # seconds, command with its arguments
 
 LOAD_PUNTO=false    # Punto is installed, but the Fcitx5 that ran before the script did not know it
 
+#{kde
 # However the script ends after the installation, Fcitx5 is selected: without it there is no Russian layout.
 finish() {
     local status=$?
@@ -324,6 +351,7 @@ refresh_icons() {
     dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
 }
 
+#}kde
 # ----------------------------------------------------------------------------------------------------------- an installed Punto
 
 # Whether Punto is enabled in the running Fcitx5: "true", "false", or nothing when that Fcitx5 does not know Punto.
@@ -344,6 +372,7 @@ reload_fcitx() {
     start_fcitx
 }
 
+#{kde
 # Only after Fcitx5 loaded Punto for the first time: the program turns Punto on, also when the user had ended it.
 start_punto() {
     kwin_runs && command -v punto >/dev/null && [ "$(punto_state)" = true ] || return 0
@@ -369,6 +398,7 @@ start_service() {
         systemctl --user restart fcitx5-layout-osd.service 2>/dev/null || true
 }
 
+#}kde
 # ---------------------------------------------------------------------------------------------------------- the wanted files
 
 key_list() { # keys: the entries of a hotkey in the settings of Fcitx5
@@ -492,6 +522,7 @@ Addon=keyboard
 Configurable=True
 EOF
 
+#{kde
     # Plasma shows its layout popup only when KDE itself switches the layout. With Fcitx5 the KDE layout never changes, so a
     # small user service watches Fcitx5 and asks Plasma for the same popup.
     wanted_file "$POPUP" <<'EOF'
@@ -546,19 +577,23 @@ RestartSec=3
 WantedBy=graphical-session.target
 EOF
 
+#}kde
 }
 
 # ----------------------------------------------------------------------------------------------------------------- the run
 
 anything_differs() {
     local i
+#{kde
     ! is_fcitx_entry "$(selected_entry)" || layout_differs || shortcuts_differ || service_differs || extra_differs && return 0
+#}kde
     for i in "${!FILES[@]}"; do
         ! file_differs "$i" || return 0
     done
     return 1
 }
 
+#{kde
 final_message() {
     echo
     if fcitx_runs_under_kwin || { fcitx_runs && ! kwin_runs; }; then
@@ -640,3 +675,4 @@ main() {
     if "$LOAD_PUNTO"; then start_punto; fi
     final_message "Done."
 }
+#}kde
