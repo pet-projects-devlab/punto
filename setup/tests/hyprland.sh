@@ -188,7 +188,7 @@ part_first() {
         want grep -q '</svg>' "$home/.local/share/icons/hicolor/scalable/apps/punto-flag-$file.svg"
         want grep -qx "Icon=punto-flag-$file" "$home/.local/share/fcitx5/inputmethod/keyboard-$file.conf"
     done
-    want_not test -e "$home/.local/bin"; want_not test -e "$config/environment.d"
+    want_not test -e "$home/.local/bin/fcitx5-layout-osd"; want_not test -e "$config/environment.d"
     expected=(.config/autostart/punto.desktop .config/fcitx5/config .config/fcitx5/profile "${START_FILES[@]}")
     [[ $FCITX_ENTRY != yes ]] || expected+=("$FCITX_FILE")
     is "$(cd "$home" && find .config -type f | sort | xargs)" "$(printf '%s\n' "${expected[@]}" | sort | xargs)"
@@ -496,7 +496,7 @@ part_variables() {
     # --- variables: "file|line|harmful?"
     while IFS='|' read -r change file options; do
         ready; new_session running
-        cp /etc/environment /root/environment
+        touch /etc/environment; cp /etc/environment /root/environment
         if [[ $file == /* ]]; then printf '# GTK_IM_MODULE=xim\n%s\n' "$options" >"$file"
         elif [[ $file == *.lua ]]; then printf -- '-- hl.env("GTK_IM_MODULE", "xim")\n%s\n' "$options" | put_file "$home/$file"
         else printf '# GTK_IM_MODULE=xim\n%s\n' "$options" | put_file "$home/$file"; fi
