@@ -1,3 +1,4 @@
+#{kde
 # Installs Fcitx5 on Debian 13 with KDE Plasma and sets it up for Punto. For KDE Plasma 6 on Wayland and X11.
 # It also writes ~/.xinputrc, so that im-config works in X11 sessions only: in a Wayland session it would set input method variables. A
 # session that has them already needs a new login; the script says so at its end.
@@ -9,6 +10,7 @@ check_system() {
         die "this script is for Debian 13, this system is $(os_field PRETTY_NAME)."
 }
 
+#}kde
 install_packages() {
     # The Debian installer gives the first user no sudo rights when a root password was set in it.
     command -v sudo >/dev/null && sudo true || die "the packages cannot be installed with sudo: the password was wrong, or you may not use sudo.
@@ -19,6 +21,7 @@ install_packages() {
     sudo apt-get install -y "${PACKAGES[@]}" || die "the packages were not installed."
 }
 
+#{kde
 variables_set() { [ "${XDG_SESSION_TYPE:-}" = wayland ] && [ -n "${GTK_IM_MODULE:-}${QT_IM_MODULE:-}" ]; }
 
 extra_warnings() {
@@ -48,3 +51,4 @@ extra_setup() {
     rm -f "$HOME/.xinputrc"     # when it is a link, its target stays as it is
     xinputrc >"$HOME/.xinputrc"
 }
+#}kde
