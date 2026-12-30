@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Installs Fcitx5 on Arch Linux with Hyprland and sets it up for Punto.
 #
-# Fcitx5 and, when it is installed, the tray program of Punto then start at every login to Hyprland, also in the session managed by
-# uwsm; a bar with a tray shows the flag of the layout. The script never changes your Hyprland configuration. When a keyboard setting or a key binding there, or the variable
-# GTK_IM_MODULE, keeps Punto from working, it prints what to change: make the change, then run the script again to check it.
+# What it does:
+#   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
+#   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru, and one layout for all windows;
+#   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the other hotkeys that switch;
+#   - makes Fcitx5 and, when it is installed, the tray program of Punto start at every login to Hyprland, also in the session managed
+#     by uwsm, and starts them at once;
+#   - shows US/RU flags in the tray of a bar such as Waybar.
+# It never changes your Hyprland configuration. When a keyboard setting or a key binding there, or the variable GTK_IM_MODULE, keeps
+# Punto from working, it prints what to change: make the change, then run the script again to check it.
 #
 # Run it as your normal user in a terminal of the Hyprland session (not as root, not with sudo):
 #   bash fcitx5-setup-arch-hyprland.sh
 #
-# To go back, remove the files that start Fcitx5 and Punto, and log in again:
-#   rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf ~/.config/autostart/punto.desktop
+# To go back, remove the start files that this script made (the second line leaves files of your own alone), and log in again:
+#   rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf
+#   grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
 #   systemctl --user daemon-reload
-# The files that were there before the script are in the backup folder that it named; copy them back from there.
-#
-# What it does:
-#   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
-#   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
-#   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the hotkeys that switch groups and the
-#     one on Left Shift alone;
-#   - uses one layout for all windows, without a popup near the input field;
+# The files that it changed are in the backup folder that it named; copy them back from there.
 #
 # A file that has to change is first copied to ~/.config/fcitx5-setup-backup-<date>-<time>/. You can run the script again
 # at any time: when everything is set up already, it changes nothing. It does not upgrade the system and does not install Punto.
@@ -338,6 +338,8 @@ desktop_value() { # file, key
         END { gsub(/^[ \t]+|[ \t\r]+$/, "", value); print value }' "$1"
 }
 
+readonly MADE_BY="# Made by fcitx5-setup-arch-hyprland.sh"
+
 # An empty file, for example a link to /dev/null, counts as hidden too.
 is_hidden() { [ ! -s "$1" ] || [ "$(desktop_value "$1" Hidden)" = true ]; }
 
@@ -362,13 +364,14 @@ with_hyprland() { # file: its content, changed only so that it starts in Hyprlan
 collect_start_files() {
     local file=$AUTOSTART/org.fcitx.Fcitx5.desktop
     wanted_file "$DROP_IN" <<EOF
-# Made by fcitx5-setup-arch-hyprland.sh: starts Fcitx5 and the tray program of Punto with Hyprland.
+$MADE_BY: starts Fcitx5 and the tray program of Punto with Hyprland.
 [Unit]
 Wants=$FCITX_UNIT $PUNTO_UNIT
 EOF
 
     if [ -e "$file" ] && is_hidden "$file"; then
-        wanted_file "$file" <<'EOF'
+        wanted_file "$file" <<EOF
+$MADE_BY
 [Desktop Entry]
 Type=Application
 Name=Fcitx 5
@@ -384,7 +387,8 @@ EOF
     # The file of the package starts Punto in KDE only. Without Punto TryExec keeps systemd from making a unit that fails.
     file=$AUTOSTART/punto.desktop
     if [ ! -e "$file" ]; then
-        wanted_file "$file" <<'EOF'
+        wanted_file "$file" <<EOF
+$MADE_BY
 [Desktop Entry]
 Type=Application
 Name=Punto
@@ -402,7 +406,13 @@ EOF
 
 write_all() {
     local file=$AUTOSTART/org.fcitx.Fcitx5.desktop
-    if [ -L "$file" ] && [ -e "$file" ] && [ ! -f "$file" ]; then rm "$file"; fi   # a link to /dev/null
+    if [ -L "$file" ] && [ -e "$file" ] && [ ! -f "$file" ]; then   # a link to /dev/null
+        backup "$file"
+        rm "$file"
+    fi
+    for file in "${FILES[@]}"; do      # a link into a folder that does not exist yet
+        [ ! -L "$file" ] || mkdir -p "$(dirname "$(readlink -m "$file")")"
+    done
     write_files
 }
 
@@ -451,8 +461,9 @@ finish() {
         if "$SESSION" && ! fcitx_runs; then
             start_fcitx || true
             fcitx_runs || systemd-run --user --quiet --collect fcitx5 2>/dev/null || true
-            start_punto || true
         fi
+        # The next run would find everything in place and not start it.
+        if "$SESSION" && [ -e "$DROP_IN" ]; then start_punto || true; fi
         printf '\nError: the script stopped before the end; run the script again.\n' >&2 || true
         [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
     fi
@@ -468,7 +479,7 @@ HINTS=()    # these do not
 # The lines of files as "file:line<TAB>code"; comments of Lua are left out.
 lua_code() {
     local files=()
-    mapfile -d '' files < <(find -L "$HYPR" -name '*.lua' -type f -print0 2>/dev/null | sort -z)
+    mapfile -d '' files < <(find -L "$HYPR" -name '*.lua' -type f -readable -print0 2>/dev/null | sort -z)
     [ "${#files[@]}" -gt 0 ] || return 0
     awk 'FNR == 1 { block = "" }
         {
@@ -491,9 +502,10 @@ lua_code() {
 lua_settings() { # key: "file:line<TAB>value" for each line that sets it to a plain text
     awk -F '\t' -v key="$1" '{
             place = $1; code = substr($0, length($1) + 2)
-            if (!match(code, "(^|[^A-Za-z0-9_])" key "[\"\x27\\]]*[ \t]*=[ \t]*")) next
-            code = substr(code, RSTART + RLENGTH)
-            if (match(code, /^("[^"]*"|\x27[^\x27]*\x27)/)) print place "\t" substr(code, 2, RLENGTH - 2)
+            while (match(code, "(^|[^A-Za-z0-9_])" key "[\"\x27\\]]*[ \t]*=[ \t]*")) {
+                code = substr(code, RSTART + RLENGTH)
+                if (match(code, /^("[^"]*"|\x27[^\x27]*\x27)/)) print place "\t" substr(code, 2, RLENGTH - 2)
+            }
         }' <<<"$LUA_CODE"
 }
 
@@ -536,7 +548,7 @@ readonly KEYBOARD_WHY=$'With these values Hyprland switches the layout itself,\n
 readonly KEYBOARD_END=$'\n     Hyprland reads the file when you save it, no new login is needed.'
 
 option_value() { # name: the value of the running Hyprland
-    hyprctl getoption "input:$1" 2>/dev/null | sed -n 's/^str: //p' | sed 's/^\[\[EMPTY\]\]$//'
+    hyprctl getoption "input:$1" 2>/dev/null | sed -n 's/^str: //p' || true
 }
 
 # The keyboards of the running Hyprland as "name|layout|variant|options", without those that programs such as Fcitx5 make.
@@ -544,7 +556,7 @@ keyboards() {
     hyprctl devices 2>/dev/null | awk '/^[^ \t]/ { on = /^Keyboards:/ }
         on && /^\tKeyboard at/ { getline; sub(/^[ \t]+/, ""); name = $0 }
         on && match($0, /l "[^"]*", v "[^"]*", o "[^"]*"/) && name !~ /^hl-virtual-keyboard/ {
-            split(substr($0, RSTART, RLENGTH), part, "\""); print name "|" part[2] "|" part[4] "|" part[6] }'
+            split(substr($0, RSTART, RLENGTH), part, "\""); print name "|" part[2] "|" part[4] "|" part[6] }' || true
 }
 
 find_keyboard_steps() {
@@ -593,10 +605,14 @@ variable_lines() {
         [ ! -f "$file" ] || [ ! -r "$file" ] || files+=("$file")
     done
     sed -nE 's/^([^\t]*)\t.*["'\'']GTK_IM_MODULE["'\''][ \t]*,[ \t]*["'\'']([^"'\'']*)["'\''].*/\1\t\2/p' <<<"$LUA_CODE"
-    [ "${#files[@]}" -eq 0 ] || awk '!/^[ \t]*#/ && match($0, /(^|[ \t;&])GTK_IM_MODULE=/) {
-            value = substr($0, RSTART + RLENGTH)
-            match(value, /^("[^"]*"|\x27[^\x27]*\x27|[^ \t;&#]*)/); value = substr(value, 1, RLENGTH); gsub(/["\x27]/, "", value)
-            print FILENAME ":" FNR "\t" value
+    [ "${#files[@]}" -eq 0 ] || awk '{
+            sub(/(^|[ \t])#.*/, ""); found = 0
+            while (match($0, /(^|[ \t;&])GTK_IM_MODULE=/)) {   # the last one in a line counts
+                found = 1; $0 = substr($0, RSTART + RLENGTH)
+                match($0, /^("[^"]*"|\x27[^\x27]*\x27|[^ \t;&]*)/); value = substr($0, 1, RLENGTH); $0 = substr($0, RLENGTH + 1)
+            }
+            gsub(/["\x27]/, "", value)
+            if (found) print FILENAME ":" FNR "\t" value
         }' "${files[@]}"
 }
 
@@ -606,7 +622,7 @@ find_variable_step() {
         ! harmful_value "$value" || found+=$'\n        '"in $place, now \"$value\""
     done < <(variable_lines)
     if "$SESSION"; then
-        current=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^GTK_IM_MODULE=//p')
+        current=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^GTK_IM_MODULE=//p' || true)
         harmful_value "$current" || current=${GTK_IM_MODULE:-}
     fi
     if [ -z "$found" ]; then
@@ -626,7 +642,7 @@ bindings() {
         function value() { sub(/^[^:]*: ?/, ""); return $0 }
         /^\tflags:/ { through = /non_consuming/ } /^\tmodmask:/ { mask = value() } /^\tsubmap:/ { submap = value() }
         /^\tkey:/ { key = value() }
-        /^\tkeycode:/ { if (!through && submap == "") print mask "|" tolower(key) "|" value() }'
+        /^\tkeycode:/ { if (!through && submap == "") print mask "|" tolower(key) "|" value() }' || true
 }
 
 # The keys of an action of Punto, one in a line: those in its settings, otherwise the defaults.
@@ -692,7 +708,14 @@ EOF
 
     # hyprctl does not show the command of a binding, the configuration files do.
     [[ "$(option_value kb_layout)$(keyboards | cut -d'|' -f2)" == *,* ]] || return 0
-    lines=$(awk -F '\t' '/bind[a-z]*[ \t]*\(/ && /switchxkblayout/ { print "        in " $1 }' <<<"$LUA_CODE")
+    lines=$(awk -F '\t' '
+        /bind[a-z]*[ \t]*\(/ && depth <= 0 { place = $1; depth = 0; open = 1; length_left = 40 }
+        open {  # to the closing bracket of the call, which may be lines below
+            if (/switchxkblayout/ && place != "") { print "        in " place; place = "" }
+            code = $0; gsub(/"([^"\\]|\\.)*"|\x27([^\x27\\]|\\.)*\x27/, "", code)
+            depth += gsub(/\(/, "", code) - gsub(/\)/, "", code)
+            if (depth <= 0 || !--length_left) open = depth = 0
+        }' <<<"$LUA_CODE")
     [ -z "$lines" ] || STEPS+=("The key binding that switches the layout of Hyprland. After it Fcitx5 shows one layout and types the other. Remove it,
      or leave only one layout: kb_layout = \"us\"
 $lines")
@@ -700,7 +723,7 @@ $lines")
 
 find_start_hints() {
     local lines
-    lines=$(awk -F '\t' '/exec[a-z_]*[ \t]*\(/ && !/bind[a-z]*[ \t]*\(/ && /["\x27 \/](fcitx5|punto)([ &;][^"\x27]*)?["\x27]/ { print "    " $1 }' <<<"$LUA_CODE")
+    lines=$(awk -F '\t' '/exec[a-z_]*[ \t]*\(/ && !/bind[a-z]*[ \t]*\(|kill|stop/ && /["\x27 \/](fcitx5|punto)([ &;>][^"\x27]*)?["\x27]/ { print "    " $1 }' <<<"$LUA_CODE")
     [ -z "$lines" ] || HINTS+=("These lines start Fcitx5 or Punto too. They do no harm, but are no longer needed:"$'\n'"$lines")
 }
 
@@ -739,6 +762,10 @@ has_tray() {
 final_message() { # its beginning
     local i count=${#STEPS[@]}
     echo
+    if "$SESSION" && ! fcitx_runs; then
+        echo "The settings are written, but Fcitx5 did not start. Log out and log in again. If it does not run then either, this shows why:"
+        printf '  systemctl --user status %s\n\n' "$FCITX_UNIT"
+    fi
     if [ "$count" -gt 0 ]; then
         if [ "$count" -eq 1 ]; then echo "The script has done its part, but 1 step is still missing. Only you can do it:"
         else echo "The script has done its part, but $count steps are still missing. Only you can do them:"; fi
@@ -750,9 +777,6 @@ final_message() { # its beginning
         echo "$1 Fcitx5 is running."
         echo "Check: click into a text field and press $HOTKEYS. The layout and the flag in the tray change."
         echo "Programs that were already open may need a restart."
-    else
-        echo "The settings are written, but Fcitx5 did not start. Log out and log in again. If it does not run then either, this shows why:"
-        echo "  systemctl --user status $FCITX_UNIT"
     fi
     "$SESSION" || echo "This is no Hyprland session: the script read only the configuration files, and key bindings were not checked."
     for i in "${!HINTS[@]}"; do printf 'Note: %s\n' "${HINTS[$i]}"; done

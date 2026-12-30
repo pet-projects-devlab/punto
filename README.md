@@ -218,7 +218,8 @@ The script
 - installs Fcitx5 with `pacman` (only this step asks for `sudo`) and puts the US and Russian layouts into one group;
 - sets **Left Ctrl+Left Shift** (in either order) and **Super+Space** to switch the layout, one layout for all windows;
 - makes Fcitx5 and the tray program of Punto start at every login, in the plain session and in the one of uwsm. For this it writes
-  `~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf` and `~/.config/autostart/punto.desktop`. Lines of your own that start
+  `~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf` and `~/.config/autostart/punto.desktop`. A `punto.desktop` of your own, or an `org.fcitx.Fcitx5.desktop` there,
+  is changed only when it keeps the program from starting in Hyprland. Lines of your own that start
   `fcitx5` or `punto` do no harm, but are no longer needed;
 - starts both at once, so that no new login is needed;
 - shows a flag of the layout beside the icon of Punto. For both you need a bar with a tray, for example Waybar; the hotkeys work without one.
@@ -235,11 +236,11 @@ replaced. A second run changes nothing when everything is in place.
 
 #### Going back
 
-These commands remove the files that the script made for the start:
+These commands remove the files that the script made for the start. The second one leaves files of your own alone:
 
 ```bash
 rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf
-rm ~/.config/autostart/punto.desktop
+grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
 systemctl --user daemon-reload
 ```
 
@@ -293,8 +294,8 @@ hyprctl binds
 ```
 
 Remove the binding, or give Punto another key in **Fcitx 5 Configuration**. The script finds a binding on the keys of Punto by itself. It does not
-recognise everything: Hyprland does not say what a binding does that runs a Lua function or a command, so look in your configuration for bindings
-that run `hyprctl switchxkblayout`, also inside functions and other programs.
+recognise everything: Hyprland does not say what a binding does, so the script looks for `switchxkblayout` in the bindings of your Lua files. A binding that calls a function defined
+elsewhere, or another program, can switch the layout unnoticed: look for those yourself.
 
 **There is no icon and no flag.** The bar needs a tray, in Waybar the module `tray`. The hotkeys work without it.
 

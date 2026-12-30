@@ -1,21 +1,17 @@
+#{kde
 # What it does:
 #   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
-#{kde
 #   - selects Fcitx5 as the input method of KWin (System Settings -> Keyboard -> Virtual Keyboard);
 #   - leaves English (US) as the only KDE keyboard layout, and removes the keyboard options and changed shortcuts with which KDE
 #     switches layouts: Fcitx5 switches them from now on;
-#}kde
 #   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
 #   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the hotkeys that switch groups and the
 #     one on Left Shift alone;
 #   - uses one layout for all windows, without a popup near the input field;
-#{kde
 #   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes;
 #   - when Punto is installed and the running Fcitx5 has not loaded it, starts Fcitx5 again and starts the tray program of Punto.
 # A new login is needed only when Fcitx5 does not run at the end, for example outside a Wayland session; the script says so.
-#}kde
 #
-#{kde
 # Run it as your normal user inside the Plasma session (not as root, not with sudo):
 #   bash fcitx5-setup-<your distribution>.sh
 #}kde
