@@ -416,8 +416,8 @@ places() { # key, value, command that shows it: the lines that hold it
 readonly KEYBOARD_WHY=$'With these values Hyprland switches the layout itself,\n     keeps the hotkey from Fcitx5 or changes the letters. Set:'
 readonly KEYBOARD_END=$'\n     Hyprland reads the file when you save it, no new login is needed.'
 
-option_value() { # name: the value of the running Hyprland
-    hyprctl getoption "input:$1" 2>/dev/null | sed -n 's/^str: //p' || true
+option_value() { # name: the value of the running Hyprland; with hyprland.conf an empty one is shown as [[EMPTY]]
+    hyprctl getoption "input:$1" 2>/dev/null | sed -n 's/^str: //p' | sed 's/^\[\[EMPTY\]\]$//' || true
 }
 
 # The keyboards of the running Hyprland as "name|layout|variant|options", without those that programs such as Fcitx5 make.
