@@ -4,7 +4,7 @@
 
 Punto fixes text typed in the wrong keyboard layout on Linux. You type `ghbdtn`, press **Pause**, and the word
 becomes `привет`; the system layout switches too. It works on KDE Plasma with the Fcitx5 input method, on X11
-and Wayland, on Hyprland with Fcitx5 (Arch Linux), and on GNOME 50 with IBus (Ubuntu 26.04), for the Russian and US
+and Wayland, on Hyprland with Fcitx5, and on GNOME 50 with IBus (Ubuntu 26.04), for the Russian and US
 layouts. Conversion is manual only: Punto never guesses or switches on its own.
 
 ## What it does
@@ -73,7 +73,7 @@ your distribution:
 | `fcitx5-setup-arch.sh` | Arch Linux with KDE Plasma, Wayland | December 2026, Plasma 6.8.4, Fcitx5 5.1.25 |
 | `fcitx5-setup-manjaro.sh` | Manjaro KDE, Wayland | 27.1, Plasma 6.8.4, Fcitx5 5.1.25 |
 
-For Hyprland there is a script of its own, see [Hyprland](#hyprland-arch-linux).
+For Hyprland there are scripts of their own, see [Hyprland](#hyprland).
 
 Run it in the Plasma session as your normal user, in the folder that holds it, for example on Ubuntu:
 
@@ -193,33 +193,39 @@ mv ~/.xinputrc ~/.xinputrc-old
 echo '[ "$XDG_SESSION_TYPE" = wayland ] || run_im fcitx5' > ~/.xinputrc
 ```
 
-### Hyprland (Arch Linux)
+<a id="hyprland-arch-linux"></a>
 
-Punto uses the same packages as on KDE Plasma. Download the two packages for Arch from
-[Releases](https://github.com/pet-projects-devlab/punto/releases) and install them in one command from the folder that holds them:
+### Hyprland
+
+There is a script for each of the six distributions for which Punto has packages. Install the two packages for your distribution as on [KDE Plasma](#kde-plasma), then take its
+script from the folder [setup](setup):
+
+| Script | System | Where Hyprland comes from | Checked in December 2026 with |
+|---|---|---|---|
+| `fcitx5-setup-ubuntu-hyprland.sh` | Ubuntu 26.04 | the repository `universe` of Ubuntu | Hyprland 0.53.3, uwsm 0.25.2, Fcitx5 5.1.19 |
+| `fcitx5-setup-debian-hyprland.sh` | Debian 13 | the [backports](https://backports.debian.org/Instructions/) of Debian | Hyprland 0.55.2, uwsm 0.27.3, Fcitx5 5.1.12 |
+| `fcitx5-setup-fedora-hyprland.sh` | Fedora 45 | not in Fedora; the Copr `sdegler/hyprland` of a third party | Hyprland 0.57.2, uwsm 0.24.3, Fcitx5 5.1.25 |
+| `fcitx5-setup-opensuse-hyprland.sh` | openSUSE Tumbleweed | openSUSE | Hyprland 0.57.2, uwsm 0.28.0, Fcitx5 5.1.23 |
+| `fcitx5-setup-arch-hyprland.sh` | Arch Linux | Arch Linux | Hyprland 0.57.2, uwsm 0.28.0, Fcitx5 5.1.25 |
+| `fcitx5-setup-manjaro-hyprland.sh` | Manjaro | Manjaro | Hyprland 0.57.2, uwsm 0.27.3, Fcitx5 5.1.25 |
+
+Run it as your normal user in a terminal of the Hyprland session, for example on Debian:
 
 ```bash
-sudo pacman -U ./fcitx5-punto-0.4.1-1-x86_64.pkg.tar.zst ./punto-0.4.1-1-x86_64.pkg.tar.zst
+bash fcitx5-setup-debian-hyprland.sh
 ```
 
-Then take `fcitx5-setup-arch-hyprland.sh` from the folder [setup](setup) and run it as your normal user in a terminal of the Hyprland
-session. You can also run it before you install Punto, and once more after it.
+You can also run it before you install Punto, and once more after it. Hyprland has to be there already: a script does not install it and adds no
+repository, it only says where Hyprland comes from. It refuses other distributions, also derived ones such as EndeavourOS, Omarchy or Linux Mint.
 
-```bash
-bash fcitx5-setup-arch-hyprland.sh
-```
-
-Checked in December 2026 with Hyprland 0.57.2, Fcitx5 5.1.25, Waybar 0.16.0 and uwsm 0.28.0, in a virtual machine without a graphics card. Real graphics
-hardware, several monitors and other bars than Waybar were not checked. The script needs a Hyprland that has the systemd target `hyprland-session.target`; an older one
-has to be updated first. It refuses other distributions, also those derived from Arch, such as EndeavourOS or Omarchy.
+All of this was checked in virtual machines without a graphics card. Real graphics hardware, several monitors and other bars than Waybar were not checked.
 
 The script
 
-- installs Fcitx5 with `pacman` (only this step asks for `sudo`) and puts the US and Russian layouts into one group;
+- installs Fcitx5 from the distribution (only this step asks for `sudo`) and puts the US and Russian layouts into one group;
 - sets **Left Ctrl+Left Shift** (in either order) and **Super+Space** to switch the layout, one layout for all windows;
-- makes Fcitx5 and the tray program of Punto start at every login, in the plain session and in the one of uwsm. For this it writes
-  `~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf` and `~/.config/autostart/punto.desktop`. A `punto.desktop` of your own, or an `org.fcitx.Fcitx5.desktop` there,
-  is changed only when it keeps the program from starting in Hyprland. Lines of your own that start
+- makes Fcitx5 and the tray program of Punto start at every login, in the plain session and in the one of uwsm. [Going back](#going-back) names the files that it writes for this.
+  A `punto.desktop` or `org.fcitx.Fcitx5.desktop` of your own in `~/.config/autostart` is changed only when it keeps the program from starting in Hyprland. Lines of your own that start
   `fcitx5` or `punto` do no harm, but are no longer needed;
 - starts both at once, so that no new login is needed;
 - shows a flag of the layout beside the icon of Punto. For both you need a bar with a tray, for example Waybar; the hotkeys work without one.
@@ -227,21 +233,49 @@ The script
 It **never changes your Hyprland configuration**. It looks for settings there that keep Punto from working, prints the new value for each and
 says that a step is still missing. Make the change and run the script again: it confirms when everything is right. These settings do harm:
 
-- a `grp:` option in `kb_options`, a first layout other than `us` in `kb_layout`, or a variant of it in `kb_variant`. `kb_layout = "us,ru"` without a `grp:` option may stay;
+- a `grp:` option in `kb_options`, a first layout other than `us` in `kb_layout`, or a variant of it in `kb_variant`. The layouts `us,ru` without a `grp:` option may stay;
 - the variable `GTK_IM_MODULE` with a value other than `wayland`;
 - a key binding on **Pause**, or one that switches the layout of Hyprland while it has two.
 
 Files that have to change are copied to `~/.config/fcitx5-setup-backup-<date>-<time>/` first. Input methods and hotkeys that you had set in Fcitx5 are
 replaced. A second run changes nothing when everything is in place.
 
+It reads the file that your version of Hyprland uses: `hyprland.conf` up to 0.54, `hyprland.lua` from 0.57 on, and in 0.55 and 0.56 `hyprland.lua` when there is one, otherwise `hyprland.conf`.
+
+#### Notes for single distributions
+
+- **Fedora:** Fedora itself has no Hyprland. The Copr `sdegler/hyprland` belongs to a third party, not to Fedora or Punto, and you use it at your own risk. The script does not install the package `fcitx5-autostart` and asks you
+  to remove it: it sets `GTK_IM_MODULE` in every session. If you install it later, Fcitx5 no longer starts by itself in other desktops, because the file of the script in `~/.config/autostart` hides the one of the package.
+- **openSUSE:** the package of Hyprland has no entry for the uwsm session in the login screen. That session was checked with an entry made for the check.
+- **Debian:** when `im-config` is installed, it would set input method variables in Hyprland. The script puts a line at the beginning of `~/.xinputrc` that turns it off in Hyprland only; other desktops stay as they were. A session that has the
+  variables already needs a new login, the script says so.
+- **Arch Linux, Manjaro, openSUSE:** Hyprland must have the systemd target `hyprland-session.target`; an older one has to be updated first.
+
 #### Going back
 
-These commands remove the files that the script made for the start. The second one leaves files of your own alone:
+These commands remove the files that the script made for the start; the line with `grep` leaves files of your own alone. On Arch Linux, Manjaro and openSUSE:
 
 ```bash
 rm ~/.config/systemd/user/hyprland-session.target.d/fcitx5-setup.conf
 grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
 systemctl --user daemon-reload
+```
+
+On Fedora, Debian and Ubuntu:
+
+```bash
+systemctl --user stop fcitx5-setup-hyprland.path
+rm ~/.config/systemd/user/default.target.wants/fcitx5-setup-hyprland.path
+rm ~/.config/systemd/user/fcitx5-setup-hyprland.path ~/.config/systemd/user/fcitx5-setup-hyprland.service
+grep -ls "Made by fcitx5-setup" ~/.config/autostart/{punto,org.fcitx.Fcitx5}.desktop | xargs -r rm
+systemctl --user daemon-reload
+```
+
+On Debian also take the line out of `~/.xinputrc`; the second command removes the file when nothing else is in it:
+
+```bash
+sed -i "/fcitx5-setup-debian-hyprland/d" ~/.xinputrc
+[ -s ~/.xinputrc ] || rm ~/.xinputrc
 ```
 
 To get your old files back too, end Fcitx5 and copy them from the backup folder, whose name the script printed. Put it in the place of
@@ -252,7 +286,7 @@ pkill -x fcitx5; sleep 3
 cp -r ~/.config/fcitx5-setup-backup-20261230-120000/. ~/
 ```
 
-Then log out and in again. The session of uwsm still starts Fcitx5 as long as its package is installed.
+Then log out and in again. The session of uwsm still starts Fcitx5 where its package has an autostart file, as on Arch Linux and Manjaro.
 
 #### Troubleshooting on Hyprland
 
@@ -264,7 +298,7 @@ First run the script again: it names most of these problems with file and line.
 hyprctl getoption input:kb_options
 ```
 
-Remove every part that begins with `grp:` from `kb_options` in `~/.config/hypr/hyprland.lua` or the file that sets it, and keep the others. Hyprland reads the file
+Remove every part that begins with `grp:` from `kb_options` in `~/.config/hypr/hyprland.lua` or `hyprland.conf`, or in the file that sets it, and keep the others. Hyprland reads the file
 when you save it.
 
 **There are no English letters at all, or the letters are in other places.** The first layout of Hyprland must be `us` without a variant. These
@@ -275,7 +309,7 @@ hyprctl getoption input:kb_layout
 hyprctl getoption input:kb_variant
 ```
 
-Set `kb_layout = "us"` and `kb_variant = ""`. A single keyboard may have values of its own, in `hl.device`; `hyprctl devices` lists them.
+Set `kb_layout = "us"` and `kb_variant = ""` in `hyprland.lua`, or `kb_layout = us` and `kb_variant =` in `hyprland.conf`. A single keyboard may have values of its own, in `hl.device` or a `device` block; `hyprctl devices` lists them.
 
 **Punto does nothing in Firefox and other GTK programs.** The variable `GTK_IM_MODULE` is set, often from an older guide for Fcitx5. This command
 shows it:
@@ -284,7 +318,7 @@ shows it:
 systemctl --user show-environment | grep GTK_IM_MODULE
 ```
 
-Remove it where it is set, for example `hl.env` in the Hyprland configuration, `~/.config/environment.d`, `~/.config/uwsm/env`, `~/.profile` or `/etc/environment`, then log out and
+Remove it where it is set, for example `hl.env` or `env =` in the Hyprland configuration, `~/.config/environment.d`, `~/.config/uwsm/env`, `~/.profile` or `/etc/environment`, then log out and
 in again. The value `wayland` is fine, and so are `QT_IM_MODULE` and `XMODIFIERS`.
 
 **Pause or Super+Space does nothing.** A key binding of Hyprland may take the key. This command lists the bindings:
@@ -294,7 +328,7 @@ hyprctl binds
 ```
 
 Remove the binding, or give Punto another key in **Fcitx 5 Configuration**. The script finds a binding on the keys of Punto by itself. It does not
-recognise everything: Hyprland does not say what a binding does, so the script looks for `switchxkblayout` in the bindings of your Lua files. A binding that calls a function defined
+recognise everything: with `hyprland.lua` Hyprland does not say what a binding does, so the script looks for `switchxkblayout` in the bindings of your Lua files. A binding that calls a function defined
 elsewhere, or another program, can switch the layout unnoticed: look for those yourself.
 
 **There is no icon and no flag.** The bar needs a tray, in Waybar the module `tray`. The hotkeys work without it.
@@ -404,7 +438,7 @@ bash setup/fcitx5-setup-arch.sh
 bash setup/fcitx5-setup-manjaro.sh
 ```
 
-On Hyprland under Arch Linux the script is `setup/fcitx5-setup-arch-hyprland.sh`; run it in the Hyprland session.
+On Hyprland run the script with `-hyprland` in its name, for example `setup/fcitx5-setup-arch-hyprland.sh`, in the Hyprland session; [Hyprland](#hyprland) says more.
 
 4\. When the script asks for it, log out and in again. The icon of Punto is in the tray, and **Pause** converts the last word.
 

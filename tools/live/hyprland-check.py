@@ -2,7 +2,10 @@
 """Runs in the Hyprland session of the machine under test; started by hyprland-setup.sh.
 
 hyprland-check.py part...
-  session     one Fcitx5 process with the group keyboard-us, keyboard-ru and, when Punto is installed, Punto loaded and one tray program
+  session     one Fcitx5 process with the group keyboard-us, keyboard-ru and, when Punto is installed, Punto loaded and one tray program,
+              all of them started in this session
+  first[/PAUSE]  one word converted in a new window of foot, PAUSE seconds after Fcitx5 has started
+  variables   the session has no input method variables
   flags       the tray items name the flag of both layouts and Punto, each with a screenshot flag-LAYOUT: only that one shows whether
               the bar draws them
   hotkeys     10 times each hotkey in Kate: exactly one switch, the flag in the tray
@@ -11,13 +14,14 @@ hyprland-check.py part...
               firefox, chromium, electron, kate-qt (with QT_IM_MODULE=fcitx) or chromium-x11 (as an X11 program, only the word);
               PROGRAM/ACTION does only word, undo, selection or number
   excluded:PROGRAM   the same with the program on the list of excluded programs: every line must fail
-  exceptions  Chromium is excluded: 10 times nothing is converted there, 10 times foot converts
+  exceptions  Chromium, or Kate where there is no Chromium, is excluded: 10 times nothing is converted there, 10 times foot converts
 Every repeated check prints "N of 10"; the exit code is non-zero when something failed.
 """
 import http.server
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -65,6 +69,19 @@ def wait(condition, seconds=3.0):
             return True
         time.sleep(0.02)
     return False
+
+
+def focused():
+    """The program that has the focus for Fcitx5. A key that is typed before this goes past it."""
+    for line in (fcitx('DebugInfo') or [''])[0].splitlines():
+        if 'focus:1' in line:
+            return line.partition('program:')[2].split(' ')[0]
+    return ''
+
+
+def began(process):
+    """The time when a process started, in ticks since the start of the machine."""
+    return int(pathlib.Path(f'/proc/{process}/stat').read_text().rpartition(')')[2].split()[19])
 
 
 def use(name):
@@ -135,7 +152,7 @@ class Program:
             if name == 'kate-qt':
                 environment['QT_IM_MODULE'] = 'fcitx'
         elif name.startswith('chromium'):
-            command = ['chromium', '--user-data-dir=/tmp/punto-chromium', '--no-first-run', '--password-store=basic', URL]
+            command = [shutil.which('chromium') or 'chromium-browser', '--user-data-dir=/tmp/punto-chromium', '--no-first-run', '--password-store=basic', URL]
             command[1:1] = ['--ozone-platform=x11'] if name == 'chromium-x11' else []
         elif name == 'firefox':
             os.makedirs('/tmp/punto-firefox', exist_ok=True)
@@ -153,6 +170,10 @@ class Program:
             sys.exit(__doc__)
         self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
         wait(lambda: 'class' in self.window(), 20)
+        if name == 'foot':
+            if not wait(lambda: focused() == 'foot', 10):
+                print(f'    Fcitx5 does not see foot, the focus is on {focused()!r}', flush=True)
+            return
         time.sleep(4 if self.web else 1.5)
         for _ in range(10):     # until the field takes text
             keyboard.type('a')
@@ -220,10 +241,13 @@ def screenshot(name):
 def session():
     problems = []
     installed = pathlib.Path('/usr/share/fcitx5/addon/punto.conf').exists()
+    hyprland = output('pgrep', '-xo', 'Hyprland')
     for name, expected in (('fcitx5', 1), ('punto', int(installed))):
-        count = len(output('pgrep', '-u', str(os.getuid()), '-x', name).split())
-        if count != expected:
-            problems.append(f'{count} processes of {name} instead of {expected}')
+        found = output('pgrep', '-u', str(os.getuid()), '-x', name).split()
+        if len(found) != expected:
+            problems.append(f'{len(found)} processes of {name} instead of {expected}')
+        if any(began(process) < began(hyprland) for process in found):
+            problems.append(f'{name} is older than this session')
     group = fcitx('CurrentInputMethodGroup') or ['']
     items = fcitx('InputMethodGroupInfo', 's', group[0]) or ['', []]
     names = [item[0] for item in items[1]]
@@ -231,9 +255,23 @@ def session():
         problems.append(f'group {group[0]!r} has {names}')
     if installed and not any(addon[0] == 'punto' and addon[5] for addon in (fcitx('GetAddonsV2') or [[]])[0]):
         problems.append('Fcitx5 has not loaded Punto')
-    targets = output('systemctl', '--user', 'is-active', 'hyprland-session.target', 'xdg-desktop-autostart.target').split()
-    kind = {('active', 'inactive'): 'plain', ('inactive', 'active'): 'uwsm'}.get(tuple(targets), str(targets))
+    failed = output('systemctl', '--user', '--failed', '--no-legend', '--plain', 'fcitx5-setup*', 'app-*fcitx*', 'app-punto*')
+    problems += [f'failed unit: {failed}'] if failed else []
+    kind = 'uwsm' if output('systemctl', '--user', 'is-active', 'wayland-wm@*.service') == 'active' else 'plain'
     report(f'One Fcitx5 after a Hyprland login ({kind} session)', int(not problems), 1, problems)
+
+
+def first(keyboard, pause=0.0):
+    time.sleep(pause)
+    program = Program(keyboard, 'foot')
+    good, notes = act(program, 'word', count=1)
+    report(f'The first word after the login, after {pause:g} s', good, 1, notes)
+    program.close()
+
+
+def variables():
+    found = [f'{name}={value}' for name, value in os.environ.items() if name.endswith('_IM_MODULE') or name == 'XMODIFIERS']
+    report('No input method variables in the session', int(not found), 1, [' '.join(found)])
 
 
 def flags(keyboard):
@@ -307,11 +345,11 @@ ACTIONS = {     # text typed on US, keys, expected text, expected layout
 }
 
 
-def act(program, action, expected=None):
+def act(program, action, expected=None, count=COUNT):
     text, steps, result, end = ACTIONS[action]
     result, end = expected or (result, end)
     good, notes = 0, []
-    for i in range(COUNT):
+    for i in range(count):
         use(US)
         program.keyboard.type(text)
         converted = True
@@ -368,10 +406,11 @@ class Excluded:
 
 
 def exceptions(keyboard):
-    with Excluded('chromium'):
-        program = Program(keyboard, 'chromium')
+    name = 'chromium' if shutil.which('chromium') or shutil.which('chromium-browser') else 'kate'
+    with Excluded(name):
+        program = Program(keyboard, name)
         good, notes = act(program, 'word', ('ghbdtn', US))
-        report('Exceptions work on Hyprland (nothing is converted in the excluded Chromium)', good, notes=notes)
+        report(f'Exceptions work on Hyprland (nothing is converted in the excluded {name})', good, notes=notes)
         program.close()
         program = Program(keyboard, 'foot')
         good, notes = act(program, 'word')
@@ -382,12 +421,14 @@ def exceptions(keyboard):
 parts = sys.argv[1:]
 if not parts:
     sys.exit(__doc__)
-keys = Keyboard() if parts != ['session'] else None
+keys = Keyboard() if set(parts) - {'session', 'variables'} else None
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 8099), Page)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 for part in parts:
-    if part == 'session':
-        session()
+    if part in ('session', 'variables'):
+        globals()[part]()
+    elif part.startswith('first'):
+        first(keys, float(part.partition('/')[2] or 0))
     elif part in ('flags', 'hotkeys', 'others', 'exceptions'):
         globals()[part](keys)
     elif part.startswith('excluded:'):
