@@ -13,6 +13,7 @@ hyprland-check.py part...
   PROGRAM     10 times each: a word converted, converted and undone and, but for foot, a selection and a number; PROGRAM is foot, kate,
               firefox, chromium, electron, kate-qt (with QT_IM_MODULE=fcitx) or chromium-x11 (as an X11 program, only the word);
               PROGRAM/ACTION does only word, undo, selection or number
+  refused:PROGRAM    10 times each a selection and a number in a program that does not report its text: text and layout stay
   excluded:PROGRAM   the same with the program on the list of excluded programs: every line must fail
   exceptions  Chromium, or Kate where there is no Chromium, is excluded: 10 times nothing is converted there, 10 times foot converts
 Every repeated check prints "N of 10"; the exit code is non-zero when something failed.
@@ -376,13 +377,21 @@ def act(program, action, expected=None, count=COUNT):
     return good, notes
 
 
+def refused(keyboard, name):
+    program = Program(keyboard, name)
+    for action in ('selection', 'number'):
+        good, notes = act(program, action, (ACTIONS[action][0], US))
+        report(f'A refused action leaves text and layout ({name}, {action})', good, notes=notes)
+    program.close()
+
+
 def convert(keyboard, name, only=None):
     program = Program(keyboard, name)
     window = program.window()
     print(f'    {name}: class {window.get("class")}, X11 program: {window.get("xwayland")}', flush=True)
     scenario = 'X11 program on Hyprland' if name == 'chromium-x11' else 'Punto converts on Hyprland'
     for action in [only] if only else ACTIONS:
-        if (name == 'foot' and action in ('selection', 'number')) or (name == 'chromium-x11' and action != 'word'):
+        if (name == 'foot' and action in ('selection', 'number')) or (name == 'chromium-x11' and action != 'word' and not only):
             continue
         good, notes = act(program, action)
         report(f'{scenario} ({name}, {action})', good, notes=notes)
@@ -411,8 +420,8 @@ class Excluded:
 
 def exceptions(keyboard):
     name = 'chromium' if shutil.which('chromium') or shutil.which('chromium-browser') else 'kate'
-    with Excluded(name):
-        program = Program(keyboard, name)
+    program = Program(keyboard, name)
+    with Excluded(focused()):       # the name differs between the distributions
         good, notes = act(program, 'word', ('ghbdtn', US))
         report(f'Exceptions work on Hyprland (nothing is converted in the excluded {name})', good, notes=notes)
         program.close()
@@ -435,6 +444,8 @@ for part in parts:
         first(keys, float(part.partition('/')[2] or 0))
     elif part in ('flags', 'hotkeys', 'others', 'exceptions'):
         globals()[part](keys)
+    elif part.startswith('refused:'):
+        refused(keys, part.partition(':')[2])
     elif part.startswith('excluded:'):
         with Excluded(part.partition(':')[2]):
             convert(keys, part.partition(':')[2])
