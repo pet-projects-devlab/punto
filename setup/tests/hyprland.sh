@@ -197,7 +197,7 @@ part_first() {
     check "Hyprland settings are written"
 
     says "log in to Hyprland"; says "key bindings were not checked"; says_not "Fcitx5 is running"; is "$(backups)" ''
-    says "https://github.com/pet-projects-devlab/punto/releases"
+    says "https://github.com/pet-projects-devlab/punto/releases"; says_not "or log out and log in"     # an old user manager may not know its unit
     make_units; want starts_in Hyprland "$FCITX_UNIT"
     if [[ $START == target ]]; then     # the names in the drop-in are those of the units that systemd makes
         is "$(sed -n 's/^Wants=//p' "$home/$START_FILE")" "$FCITX_UNIT $PUNTO_UNIT"
@@ -638,6 +638,7 @@ source = ./my folder/keys.conf
 source = hyprland.conf
 source = missing.conf
 source = $folder/unused.conf
+source = $HOME/.config/hypr/home/b.conf
 input {
     kb_layout = us,ru # two of them
     kb_options = grp:alt_shift_toggle,compose:ralt
@@ -648,15 +649,15 @@ input {
 env = GTK_IM_MODULE,wayland
 env = QT_IM_MODULE,fcitx
 EOF
-    echo 'input:kb_variant=dvorak' | conf parts/a.conf
+    echo 'input:kb_variant=dvorak' | conf parts/a.conf; echo 'device[one]:kb_options=grp:toggle' | conf home/b.conf
     printf 'device {\n    name = my-second-keyboard\n    kb_layout = ru\n}\n' | conf 'my folder/keys.conf'
     echo 'input:kb_layout = de' | conf unused.conf; echo 'input:kb_layout = de' | conf parts/unused.txt
     first=$(state "$home")
     global_keys us,ru dvorak grp:alt_shift_toggle,compose:ralt; echo 'my-second-keyboard|ru|dvorak|grp:alt_shift_toggle,compose:ralt' >>/tmp/session/keyboards
     for change in session files; do
         if [[ $change == session ]]; then run "${LIVE[@]}"; one_missing 2; else run "$QUICK"; exits 0; says "still missing"; fi
-        says 'kb_options = compose:ralt'; says '/hyprland.conf:10'; says 'parts/a.conf:1'; says 'my folder/keys.conf:3'; says 'kb_layout = us'
-        says_not 'kb_layout = "'; says_not 'hyprland.conf:1"'; says_not 'hyprland.conf:9'; says_not unused; says_not IM_MODULE; says_not .lua
+        says 'kb_options = compose:ralt'; says '/hyprland.conf:11'; says 'parts/a.conf:1'; says 'did not read'; says '/hyprland.conf:7'; says 'my folder/keys.conf:3'; says 'kb_layout = us'
+        says_not 'kb_layout = "'; says_not 'hyprland.conf:1"'; says_not 'hyprland.conf:10'; says_not unused; [[ $change == session ]] || says 'home/b.conf:1'; says_not IM_MODULE; says_not .lua
         grep -qE '^ *kb_variant =$' /tmp/out || problem "no line for an empty kb_variant"
     done
     still "$home" "$first"
@@ -708,6 +709,7 @@ EOF
         ready; new_session running; use_version "$version"; global_keys us,ru '' ''; old_bound '' 64 F1 0 '' exec 'hyprctl switchxkblayout all next'
         printf 'bind = SUPER, F2, exec, true\nbind = SUPER, F1, exec, hyprctl switchxkblayout all next\n' | conf
         run "${LIVE[@]}"; one_missing; says "switches the layout"; says "hyprland.conf:2"; says "kb_layout = us"; says_not 'kb_layout = "'
+        for ((line = 0; line < 1500; line++)); do old_bound '' 64 "x$line"; done; run "${LIVE[@]}"; one_missing; says "switches the layout"
         printf '$c = hyprctl switchxkb\nbind = SUPER, F1, exec, $clayout all next\n' | conf; run "${LIVE[@]}"; one_missing; says "hyprctl binds"
         global_keys us '' ''; run "${LIVE[@]}"; all_ready; says_not binding
     done
@@ -738,7 +740,10 @@ folder() { # name, process or nothing: a folder of Hyprland, with its lock file
 }
 new_notice() { pkill -x Hyprland || true; new_session stopped; rm -rf /tmp/session/run/hypr/*; : >/tmp/session/log; }
 manager_has() { echo "HYPRLAND_INSTANCE_SIGNATURE=$1" >/tmp/session/manager; }
-started() { [[ $(sort /tmp/session/log) == "$(printf '%s\n' "$@" | sort)" ]] || problem "asked for: $(xargs </tmp/session/log), not for: $*"; }
+started() { # the calls; before a start the user manager reads its units again, because Punto may be new
+    [[ -z $1 ]] || set -- "--user daemon-reload" "$@"
+    [[ $(head -n 1 /tmp/session/log) == "$1" && $(sort /tmp/session/log) == "$(printf '%s\n' "$@" | sort)" ]] || problem "asked for: $(xargs </tmp/session/log), not for: $*"
+}
 
 part_start() {
     local first file pid old took commands
@@ -811,6 +816,8 @@ esac'
     notice; started "--user --no-block restart $FCITX_UNIT" "${START_BOTH[1]}"
     new_notice; process tester Hyprland; folder new "$pid"; manager_has new; process tester fcitx5; echo "$pid" >/tmp/session/main-fcitx5
     notice; started "${START_BOTH[@]}"
+    # Hyprland has a second name, which is a link; the process has the name with which it was started.
+    pkill -x fcitx5 || true; new_notice; process tester hyprland; folder new "$pid"; manager_has new; notice; started "${START_BOTH[@]}"; pkill -x hyprland || true
     check "Programs of the previous session are replaced - the service"
 
     new_notice; notice; started ''; [[ $took -le 2 ]] || problem "without Hyprland it took $took seconds"

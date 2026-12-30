@@ -522,7 +522,8 @@ conf_code() { # file
         [ -n "$place" ] || continue
         printf '%s\t%s\t%s\n' "$place" "$key" "$value"
         [ "$key" = source ] || continue
-        case $value in "~/"*) value=$HOME/${value#"~/"} ;; /*) ;; *) value=$(dirname "$file")/${value#./} ;; esac
+        case $value in "~/"*) value=$HOME/${value#"~/"} ;; '$HOME/'*) value=$HOME/${value#'$HOME/'} ;; esac
+        case $value in /*) ;; *) value=$(dirname "$file")/${value#./} ;; esac
         while IFS= read -r path; do conf_code "$path"; done < <(compgen -G "$value" || true)
     done <<<"$lines"
 }
@@ -772,7 +773,7 @@ EOF
 
     [[ "$(option_value kb_layout)$(keyboards | cut -d'|' -f2)" == *,* ]] || return 0
     if [ "$FORMAT" = conf ]; then
-        hyprctl binds 2>/dev/null | grep -q '^[[:space:]]arg:.*switchxkblayout' || return 0
+        hyprctl binds 2>/dev/null | grep '^[[:space:]]arg:.*switchxkblayout' >/dev/null || return 0
         lines=$(awk -F '\t' '$2 ~ /^bind[a-z]*$/ && $3 ~ /switchxkblayout/ { print "        in " $1 }' <<<"$CODE")
         [ -n "$lines" ] || lines="        \"hyprctl binds\" shows it"
     else    # hyprctl does not show the command of a binding of Lua, the configuration files do
@@ -798,6 +799,13 @@ find_start_hints() {
     [ -z "$lines" ] || HINTS+=("These lines start Fcitx5 or Punto too. They do no harm, but are no longer needed:"$'\n'"$lines")
 }
 
+find_unread_files() {
+    local lines
+    [ "$FORMAT" = conf ] || return 0
+    lines=$(awk -F '\t' '$2 == "source" && $3 ~ /\$/ && $3 !~ /^\$HOME\/[^$]*$/ { print "    " $1 }' <<<"$CODE")
+    [ -z "$lines" ] || HINTS+=("The script did not read the files that these lines include, because their names use a variable:"$'\n'"$lines")
+}
+
 find_steps() {
     FORMAT=$(config_format)
     if [ "$FORMAT" = lua ]; then
@@ -811,6 +819,7 @@ find_steps() {
     if "$SESSION"; then find_binding_steps; fi
     find_own_steps
     find_start_hints
+    find_unread_files
 }
 
 # ----------------------------------------------------------------------------------------------------------------- the run
@@ -868,7 +877,7 @@ final_message() { # its beginning
     if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
     echo "Punto itself is a separate package: $DOWNLOADS"
     if [ ! -e "$PUNTO_ADDON" ]; then
-        echo "After you install it, run this script again, or log out and log in."
+        echo "After you install it, run this script again."
     elif "$SESSION" && fcitx_runs && punto_unknown; then
         echo "It is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
     fi

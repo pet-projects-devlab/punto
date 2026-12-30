@@ -14,6 +14,7 @@
 #                                                       packages were installed: a new Fcitx5 process and the tray program, no new backup folder
 #   tools/live/hyprland-setup.sh DISTRO login [KIND]    log out and in; KIND is the name of a session, such as hyprland, hyprland-uwsm, plasma or
 #                                                       plasmax11 (default: as before)
+#   tools/live/hyprland-setup.sh DISTRO restart [KIND]  restart the machine into this session; surer than a logout of Plasma, which may hang
 #   tools/live/hyprland-setup.sh DISTRO logins N [KIND [PAUSE]]
 #                                                       N times log out and at once in again, each time with the check "session" and, when Punto is
 #                                                       installed, "first" after PAUSE seconds (default: none)
@@ -75,14 +76,17 @@ log_out() {
         [ "$(desktop)" != "$1" ] || hyprctl dispatch exit >/dev/null 2>&1
     fi
 }
+next_session() { [ -z "$1" ] || sudo sed -i "s/^Session=.*/Session=$1/" $(ls /etc/plasmalogin.conf.d/*.conf /etc/sddm.conf.d/*.conf 2>/dev/null); }
 login() { # kind or nothing, "killed" or nothing
     local old new
-    [ -z "$1" ] || sudo sed -i "s/^Session=.*/Session=$1/" $(ls /etc/plasmalogin.conf.d/*.conf /etc/sddm.conf.d/*.conf 2>/dev/null)
+    next_session "$1"
     old=$(desktop)
     if [ "${2:-}" = killed ]; then pkill -KILL -x Hyprland; else log_out "$old"; fi
     for _ in $(seq 100); do new=$(desktop) && [ "$new" != "$old" ] && break; sleep 0.2; done
     [ -n "$new" ] && [ "$new" != "$old" ] || { echo "the session did not start" >&2; return 1; }
-    # The programs that the login has to start; the checks say what is missing.
+    programs_run
+}
+programs_run() { # the ones that the login has to start; the checks say what is missing
     for _ in $(seq 50); do
         pgrep -x "waybar|plasmashell" >/dev/null && pgrep -x fcitx5 >/dev/null && { [ ! -x /usr/bin/punto ] || pgrep -x punto >/dev/null; } && return 0
         sleep 0.2
@@ -101,7 +105,11 @@ logins() { # number, kind, pause, "killed" or nothing
 format() { # lua or conf
     local example
     example=$(find /usr/share/hypr /usr/share/doc/hyprland* -name "hyprland.$1*" 2>/dev/null | head -n 1)
-    [ -n "$example" ] || { echo "no example hyprland.$1" >&2; return 1; }
+    if [ -z "$example" ]; then      # Debian has only the one in Lua; what the checks need is this
+        [ "$1" = conf ] || { echo "no example hyprland.$1" >&2; return 1; }
+        example=/tmp/hyprland.conf
+        printf "monitor = ,preferred,auto,auto\ninput {\n    kb_layout = us\n}\nbind = SUPER, Q, exec, foot\n" >$example
+    fi
     mkdir -p ~/.config/hypr; rm -f ~/.config/hypr/hyprland.{lua,conf}
     case $example in *.gz) zcat "$example" ;; *) cat "$example" ;; esac | sed "s/\"kitty\"/\"foot\"/; s/= kitty/= foot/" >~/.config/hypr/hyprland.$1
     if [ "$1" = lua ]; then cat >>~/.config/hypr/hyprland.lua <<END
@@ -148,6 +156,17 @@ Hyprland --version | head -n 1; foot --version | head -n 1; ls /usr/share/waylan
         ;;
     again) on_vm "again ${1:-same} $script" ;;
     login) on_vm "login '${1:-}'" ;;
+    restart)
+        old=$(on_vm 'cat /proc/sys/kernel/random/boot_id')
+        on_vm "next_session '${1:-}'; sudo systemctl reboot" || true
+        for _ in $(seq 60); do
+            sleep 1
+            new=$(on_vm 'pgrep -x "waybar|plasmashell" >/dev/null && cat /proc/sys/kernel/random/boot_id' 2>/dev/null) && [ -n "$new" ] && [ "$new" != "$old" ] && break
+            new=
+        done
+        [ -n "${new:-}" ] || { echo "the session did not start" >&2; exit 1; }
+        on_vm programs_run
+        ;;
     logins) copy_check; on_vm "logins ${1:?number of logins} '${2:-}' ${3:-0}" ;;
     killed) copy_check; on_vm "logins 1 '${1:-}' 0 killed" ;;
     hook) on_vm "hook ${1:?on or off}" ;;

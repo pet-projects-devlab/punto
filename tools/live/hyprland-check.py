@@ -155,8 +155,12 @@ class Program:
             command = [shutil.which('chromium') or 'chromium-browser', '--user-data-dir=/tmp/punto-chromium', '--no-first-run', '--password-store=basic', URL]
             command[1:1] = ['--ozone-platform=x11'] if name == 'chromium-x11' else []
         elif name == 'firefox':
-            os.makedirs('/tmp/punto-firefox', exist_ok=True)
-            command = ['firefox', '--profile', '/tmp/punto-firefox', '--no-remote', URL]
+            snap = HOME / 'snap/firefox/common'
+            confined = os.path.exists('/snap/bin/firefox')      # it sees only its own folders and refuses to start from a service such as sshd
+            profile = snap / 'punto-firefox' if confined else pathlib.Path('/tmp/punto-firefox')
+            profile.mkdir(parents=True, exist_ok=True)
+            command = ['firefox', '--profile', str(profile), '--no-remote', URL]
+            command[:0] = ['systemd-run', '--user', '--scope', '--quiet'] if confined else []
         elif name == 'electron':
             folder = HOME / 'punto-electron'
             folder.mkdir(exist_ok=True)

@@ -115,7 +115,7 @@ start_works() { :; }
 # The service waits until the user manager knows the variables of a Hyprland that runs. The lock file of a session holds the number of its
 # process, so what an ended session left behind does not count. It acts once for each session: a Punto that the user ended later stays
 # off. A program of the previous session that is still ending is started again. In the session of uwsm the variables may never come;
-# there uwsm starts the units.
+# there uwsm starts the units. The manager reads its units again first: it may have started before Punto was installed.
 collect_start_units() {
     START_FILE=$CFG/systemd/user/$WATCH.path
     START_LINK=$CFG/systemd/user/default.target.wants/$WATCH.path
@@ -144,12 +144,13 @@ ExecStart=/bin/sh -c '\
     began() { sed "s/.*) //" "/proc/$$1/stat" 2>/dev/null | cut -d " " -f 20; }; \
     end=$$(($$(date +%%s) + 15)); \
     while [ "$$(date +%%s)" -lt "$$end" ]; do \
-        running=$$(pgrep -u "$$(id -u)" -x Hyprland) || exit 0; \
+        running=$$(pgrep -u "$$(id -u)" -x "[Hh]yprland") || exit 0; \
         name=$$(systemctl --user show-environment | sed -n "s/^HYPRLAND_INSTANCE_SIGNATURE=//p"); \
         pid=$$(head -n 1 "$$XDG_RUNTIME_DIR/hypr/$$name/hyprland.lock" 2>/dev/null); \
         if [ -n "$$name" ] && [ -n "$$pid" ] && echo "$$running" | grep -qx "$$pid"; then \
             [ "$$(cat "$$seen" 2>/dev/null)" != "$$name" ] || exit 0; \
             echo "$$name" >"$$seen"; \
+            systemctl --user daemon-reload; \
             for unit in app-org.fcitx.Fcitx5@autostart.service app-punto@autostart.service; do \
                 main=$$(began "$$(systemctl --user show -P MainPID "$$unit")"); \
                 action=start; [ -z "$$main" ] || [ "$$main" -ge "$$(began "$$pid")" ] || action=restart; \
@@ -331,7 +332,8 @@ conf_code() { # file
         [ -n "$place" ] || continue
         printf '%s\t%s\t%s\n' "$place" "$key" "$value"
         [ "$key" = source ] || continue
-        case $value in "~/"*) value=$HOME/${value#"~/"} ;; /*) ;; *) value=$(dirname "$file")/${value#./} ;; esac
+        case $value in "~/"*) value=$HOME/${value#"~/"} ;; '$HOME/'*) value=$HOME/${value#'$HOME/'} ;; esac
+        case $value in /*) ;; *) value=$(dirname "$file")/${value#./} ;; esac
         while IFS= read -r path; do conf_code "$path"; done < <(compgen -G "$value" || true)
     done <<<"$lines"
 }
@@ -581,7 +583,7 @@ EOF
 
     [[ "$(option_value kb_layout)$(keyboards | cut -d'|' -f2)" == *,* ]] || return 0
     if [ "$FORMAT" = conf ]; then
-        hyprctl binds 2>/dev/null | grep -q '^[[:space:]]arg:.*switchxkblayout' || return 0
+        hyprctl binds 2>/dev/null | grep '^[[:space:]]arg:.*switchxkblayout' >/dev/null || return 0
         lines=$(awk -F '\t' '$2 ~ /^bind[a-z]*$/ && $3 ~ /switchxkblayout/ { print "        in " $1 }' <<<"$CODE")
         [ -n "$lines" ] || lines="        \"hyprctl binds\" shows it"
     else    # hyprctl does not show the command of a binding of Lua, the configuration files do
@@ -607,6 +609,13 @@ find_start_hints() {
     [ -z "$lines" ] || HINTS+=("These lines start Fcitx5 or Punto too. They do no harm, but are no longer needed:"$'\n'"$lines")
 }
 
+find_unread_files() {
+    local lines
+    [ "$FORMAT" = conf ] || return 0
+    lines=$(awk -F '\t' '$2 == "source" && $3 ~ /\$/ && $3 !~ /^\$HOME\/[^$]*$/ { print "    " $1 }' <<<"$CODE")
+    [ -z "$lines" ] || HINTS+=("The script did not read the files that these lines include, because their names use a variable:"$'\n'"$lines")
+}
+
 find_steps() {
     FORMAT=$(config_format)
     if [ "$FORMAT" = lua ]; then
@@ -626,6 +635,7 @@ find_steps() {
     fi
 #}path
     find_start_hints
+    find_unread_files
 }
 
 # ----------------------------------------------------------------------------------------------------------------- the run
@@ -683,7 +693,7 @@ final_message() { # its beginning
     if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
     echo "Punto itself is a separate package: $DOWNLOADS"
     if [ ! -e "$PUNTO_ADDON" ]; then
-        echo "After you install it, run this script again, or log out and log in."
+        echo "After you install it, run this script again."
     elif "$SESSION" && fcitx_runs && punto_unknown; then
         echo "It is installed, but Fcitx5 has not loaded it yet. Log out and log in again."
     fi

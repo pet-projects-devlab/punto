@@ -14,7 +14,7 @@ other_systems() {
     # A file that cannot be saved.
     fresh; echo 'run_im ibus' >"$home/.xinputrc"; chmod 600 "$home/.xinputrc"; local before=$home_before; home_before=$(state "$home")
     run; nothing_done; says "$home/.xinputrc"; rm -rf "$home"; home=/home/tester home_before=$before
-    check "Hyprland script stops before a file that it cannot save"
+    check "Files of the user are saved on Hyprland - a file that cannot be saved stops the script"
 }
 
 # The variables and the start of Fcitx5 in the sessions other than Hyprland.
