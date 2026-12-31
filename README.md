@@ -197,6 +197,11 @@ echo '[ "$XDG_SESSION_TYPE" = wayland ] || run_im fcitx5' > ~/.xinputrc
 
 ### Hyprland
 
+> [!IMPORTANT]
+> **Prefer to set up Fcitx5 on Hyprland by hand? Read the illustrated guide:
+> [fcitx5-setup-hyprland.pdf](setup/fcitx5-setup-hyprland.pdf)** (PDF, 14 pages, in Russian). It has every step for all six distributions, for
+> `hyprland.lua` and `hyprland.conf`, and the common problems.
+
 There is a script for each of the six distributions for which Punto has packages. Install the two packages for your distribution as on [KDE Plasma](#kde-plasma), then take its
 script from the folder [setup](setup):
 
@@ -312,10 +317,10 @@ hyprctl getoption input:kb_variant
 Set `kb_layout = "us"` and `kb_variant = ""` in `hyprland.lua`, or `kb_layout = us` and `kb_variant =` in `hyprland.conf`. A single keyboard may have values of its own, in `hl.device` or a `device` block; `hyprctl devices` lists them.
 
 **Punto does nothing in Firefox and other GTK programs.** The variable `GTK_IM_MODULE` is set, often from an older guide for Fcitx5. This command
-shows it:
+shows it in a terminal of the Hyprland session:
 
 ```bash
-systemctl --user show-environment | grep GTK_IM_MODULE
+env | grep GTK_IM_MODULE
 ```
 
 Remove it where it is set, for example `hl.env` or `env =` in the Hyprland configuration, `~/.config/environment.d`, `~/.config/uwsm/env`, `~/.profile` or `/etc/environment`, then log out and
@@ -333,12 +338,14 @@ elsewhere, or another program, can switch the layout unnoticed: look for those y
 
 **There is no icon and no flag.** The bar needs a tray, in Waybar the module `tray`. The hotkeys work without it.
 
+**There are two bars.** On Ubuntu and Debian the package of Waybar starts it in the uwsm session by itself. Remove your own start line of Waybar from the Hyprland configuration.
+
 #### Limits on Hyprland
 
 - Checked with foot, Kate, Firefox and Chromium, on Arch Linux also with an Electron program. Chromium and Electron need no start options. On Ubuntu Chromium was not checked, it is a snap there.
 - In Chromium 156 of Debian 13 the hotkeys for the selection mostly do nothing on Hyprland, because it does not report its text there; the text and the layout stay as they were, and **Pause** works.
   Started as an X11 program, `chromium --ozone-platform=x11`, it converts selections too. On KDE Plasma of the same system it does so without the option.
-- foot may very rarely lose a text that an input method sends while the screen changes at the same moment, so a converted word can vanish. Type it once more. This is a defect of foot and concerns every input method.
+- foot may lose a text that an input method sends while the screen changes at the same moment, so a converted word can vanish. It is rare in a window that has been open for a while and more frequent while Hyprland still animates a new one. Type it once more. This is a defect of foot and concerns every input method.
 - X11 programs work when they talk to Fcitx5 over D-Bus; Chromium started as an X11 program was checked. In xterm Punto does not work.
 - Firefox may swap a space and the letter after it when both arrive while the browser is busy for a moment, for example when you type on very fast right after
   **Pause**. This is a [known bug of GTK](https://gitlab.gnome.org/GNOME/gtk/-/issues/8431) and happens without Punto too, also on KDE. At normal typing speed it did not occur.
