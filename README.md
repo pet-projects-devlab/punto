@@ -30,6 +30,9 @@ Limits on GNOME: the selection hotkeys are refused with a message in terminals, 
 do not report their text; **Pause** works there. They are also refused for more than 3900 bytes of text (about 1900 Russian
 letters). Undoing a long selection in Firefox takes about 250 ms per 50 characters.
 
+Pasting in GNOME terminals: while a Russian layout is active, **Ctrl+Shift+V** does nothing in Ptyxis (the terminal of Ubuntu
+26.04) and GNOME Console, with or without Punto. Use **Ctrl+Shift+Insert** there or switch to the English layout first.
+
 ## Installation
 
 ### KDE Plasma
