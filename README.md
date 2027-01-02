@@ -21,7 +21,7 @@ layouts. Conversion is manual only: Punto never guesses or switches on its own.
 - Number to words: roubles or dollars (`$`); English words when the English layout is active. The decimal separator follows the system locale.
 - Program exceptions: Punto stays off in the programs you list. Add the current one from the tray menu (KDE, Hyprland) or the panel menu (GNOME).
 - The tray icon on KDE and Hyprland (blue when on, gray when off) or the icon in the GNOME panel turns Punto on and off and opens the settings.
-- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu, Debian and Hyprland in the program **Fcitx 5 Configuration**), and on
+- Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu, Debian and Hyprland in the program **Fcitx 5 Configuration**, command `fcitx5-config-qt`), and on
   GNOME in the window that **Settings** in the menu of the panel icon opens.
 
 Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
