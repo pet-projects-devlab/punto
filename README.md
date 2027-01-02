@@ -154,7 +154,7 @@ second case. By hand, in this order:
      Meta+Space; **Apply**. KDE asks when another action has the keys: **Reassign** takes them from it. In a small window the button can be hidden, so make the window larger.
      The button must then read **Ctrl+Shift**. When it reads **Control** or **Shift**, a switch option is still on: remove that key, because each press of it alone would switch the layout, do step 1
      again and add Ctrl+Shift once more.
-  4. Start the program **Fcitx 5 Configuration** (its window is called **Fcitx Configuration**), open **Global Options** and remove every key of **Toggle Input Method** and **Enumerate Input Method Forward**, so that both are
+  4. Start the settings of Fcitx5 with the command `fcitx5-config-qt` (KDE does not show this program in its menu everywhere), open **Global Options** and remove every key of **Toggle Input Method** and **Enumerate Input Method Forward**, so that both are
      **Empty**; **Apply**. On Debian the first is named **Trigger Input Method**. Do not skip this step: when Fcitx5 and KDE both have the keys, one press switches twice.
 - By command, in a terminal of the Plasma session. The first three lines show the KDE options of your user, whether they replace those of the system, and those of the system. When the first line shows
   others than those with `grp:`, write them, separated by commas, between the quotes of the fourth line, also `punto:second_left`. Add those of the system only when the second line is not `true`.
