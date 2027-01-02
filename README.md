@@ -102,7 +102,8 @@ second run changes nothing when everything is in place. The scripts do not insta
 Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
 Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
 
-**You used an older version of the script?** Its hotkeys worked in text fields only. Download the new one and run it once: it moves the hotkeys to KDE and keeps everything else.
+**You used an older version of the script?** Its hotkeys worked in text fields only. Download the new one and run it once: it moves the hotkeys to KDE. Other
+global options of Fcitx5 that you changed yourself go back to their defaults; the old file is in the backup folder that the script names.
 
 What to know about the hotkeys:
 

@@ -14,7 +14,8 @@
 #   - uses one layout for all windows, without a popup near the input field;
 #   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes;
 #   - when Punto is installed and the running Fcitx5 has not loaded it, starts Fcitx5 again and starts the tray program of Punto.
-# A new login is needed only when Fcitx5 does not run at the end, for example outside a Wayland session; the script says so.
+# A new login is needed when Fcitx5 does not run at the end, for example outside a Wayland session, and after the first run for the right
+# Ctrl and Shift; the script says so.
 #
 # The hotkeys are in System Settings -> Keyboard -> Shortcuts under "Switch the layout of Fcitx5". To remove them, clear the keys there and
 # delete ~/.local/share/kglobalaccel/fcitx5-switch-layout.desktop; then give Fcitx5 hotkeys of its own in its settings window.
@@ -294,7 +295,13 @@ EOF
 }
 rules_without_block() {
     [ -e "$XKB/rules/evdev" ] || return 0
-    awk -v start="$BLOCK_START" -v end="$BLOCK_END" '$0 == start { skip = 1 } !skip; $0 == end { skip = 0 }' "$XKB/rules/evdev"
+    # A block without its last line may be followed by lines of the user, so it stays.
+    awk -v start="$BLOCK_START" -v end="$BLOCK_END" '
+        $0 == start { printf "%s", block; block = ""; inside = 1; next }
+        !inside { print; next }
+        $0 == end { block = ""; inside = 0; next }
+        { block = block $0 "\n" }
+        END { printf "%s", block }' "$XKB/rules/evdev"
 }
 left_rules() {
     local own
@@ -324,19 +331,25 @@ remove_left_files() {
     rmdir "$XKB/symbols" "$XKB/rules" "$XKB" 2>/dev/null || true
 }
 
+kwin_started() { # the time
+    local pid
+    pid=$(pgrep -u "$(id -u)" -o -x kwin_wayland) || return 1
+    echo $(($(date +%s) - $(ps -o etimes= -p "$pid")))
+}
 # KWin looks for the folder only when it starts.
 folder_is_new() {
-    local born pid
+    local born started
     born=$(stat -c %W "$XKB" 2>/dev/null) || return 1
     [[ $born =~ ^[1-9][0-9]*$ ]] || { "$XKB_CREATED"; return; }
-    pid=$(pgrep -u "$(id -u)" -o -x kwin_wayland) || return 1
-    [ "$born" -ge $(($(date +%s) - $(ps -o etimes= -p "$pid"))) ]
+    started=$(kwin_started) || return 1
+    [ "$born" -ge "$started" ]
 }
-# What KWin wrote about the keyboard map since the settings were changed.
+# What this KWin wrote about the keyboard map since the settings were changed. The one before the login did not know the folder.
 keyboard_log_says() { # text
-    local changed
-    changed=$(stat -c %Y "$CFG/kxkbrc" 2>/dev/null) || return 1
-    journalctl --user --since "@$changed" -o cat 2>/dev/null | grep -F "$1" >/dev/null
+    local since started
+    since=$(stat -c %Y "$CFG/kxkbrc" 2>/dev/null) && started=$(kwin_started) || return 1
+    [ "$since" -ge "$started" ] || since=$((started - 1))      # the age is in whole seconds
+    journalctl --user --since "@$since" -o cat 2>/dev/null | grep -F "$1" >/dev/null
 }
 # A map that cannot be built costs the user all keyboard options, so ours goes away again.
 check_left_keys() {
@@ -422,7 +435,8 @@ clear_shortcuts() {
 GIVEN=()            # the combinations (0 and 1) that the shortcut gets
 TAKEN=()            # sentences about combinations that another action has
 KEPT=               # why Fcitx5 keeps its own hotkeys, when it does
-REGISTERED=false    # this run gave the keys to KDE
+REGISTERED=false    # this run gives the keys to KDE
+TAKEN_BACK=false    # this run took them back, and Fcitx5 has to get hotkeys of its own
 
 in_plasma() { kwin_runs || pgrep -u "$(id -u)" -x plasmashell >/dev/null; }
 service_answers() { accel globalShortcutsByKey '(ai)(i)' 4 "${KEY_CODES[1]}" 0 0 0 0 >/dev/null; }
@@ -475,7 +489,6 @@ replace_owner() { # action, its name, component, its name
     else
         kwriteconfig6 --file kglobalshortcutsrc --group services --group "$3" --key "$1" none || true
     fi
-    echo "Replaced your shortcut \"$(service_name "$3" "$2")\", which did the same: its keys go to \"$SHORTCUT_NAME\"."
 }
 
 # Which combinations are free for us, without a change. One of a shortcut that does the same counts as free.
@@ -493,7 +506,7 @@ plan_hotkeys() {
   To switch the layout with it, remove it from that action in System Settings -> Keyboard -> Shortcuts, then run this script again.")
         fi
     done
-    [ "${#GIVEN[@]}" -gt 0 ] && KEPT= || KEPT="both combinations belong to other KDE actions"
+    [ "${#GIVEN[@]}" -gt 0 ] && KEPT= || KEPT="both combinations belong to other KDE actions, which may keep them from Fcitx5 there too"
     fcitx_hotkeys
 }
 # Fcitx5 has hotkeys of its own only when the shortcut has none.
@@ -521,10 +534,11 @@ X-KDE-Shortcuts=$(given_texts ,)
 EOF
 }
 own_entry() { kreadconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch; }
-# Without a session: an entry with other keys wins over the file. None is fine, and the order does not matter.
+# Without a session: an entry with other keys wins over the file. None is fine, and the order does not matter. "Ctrl+Shift+" counts as other
+# keys: Plasma 6.3 and 6.6 cannot read it at the next login.
 own_entry_differs() {
     local keys
-    keys=$(own_entry | sed -E 's/([A-Za-z])\+(\t|$)/\1\2/g' | tr '\t' '\n' | sort)
+    keys=$(own_entry | tr '\t' '\n' | sort)
     [ -n "$keys" ] && [ "$keys" != "$(given_texts $'\n' | sort)" ]
 }
 
@@ -562,13 +576,13 @@ write_shortcut_file() {
 }
 
 take_back_hotkeys() {
+    TAKEN_BACK=true REGISTERED=false
     if in_plasma; then
         accel setForeignShortcutKeys 'asa(ai)' 4 "$SHORTCUT" _launch "$SHORTCUT_NAME" "$SHORTCUT_NAME" 0 >/dev/null || true
         accel unregister ss "$SHORTCUT" _launch >/dev/null || true
     fi
     rm -f "$SHORTCUT_FILE"
     kwriteconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch --delete '' 2>/dev/null || true
-    REGISTERED=false
 }
 
 # Gives the combinations to KDE. Only when KDE confirms at least one, or without a session, Fcitx5 loses its own.
@@ -581,15 +595,16 @@ set_hotkeys() {
     if in_plasma && ! service_answers; then
         KEPT="the shortcut service of KDE does not answer"
     else
+        REGISTERED=true     # before the first owner loses its keys: an interrupted run then finishes this step
+        write_shortcut_file
         for i in "${GIVEN[@]}"; do
             while owner=$(foreign_owner "$i"); [ -n "$owner" ]; do
                 IFS=$'\t' read -ra fields <<<"$owner"
                 replace_owner "${fields[@]}"
                 [ "$(foreign_owner "$i")" != "$owner" ] || break
+                echo "Replaced your shortcut \"$(service_name "${fields[2]}" "${fields[1]}")\", which did the same: \"$SHORTCUT_NAME\" switches the layout now, and yours has no keys."
             done
         done
-        REGISTERED=true
-        write_shortcut_file
         if in_plasma; then
             register_shortcut
             end=$((SECONDS + 4))
@@ -601,6 +616,7 @@ set_hotkeys() {
                 done
                 GIVEN=("${good[@]}")
                 write_shortcut_file
+                register_shortcut       # the other one must not stay with us beside its owner
             fi
         elif own_entry_differs; then
             kwriteconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch "$(given_texts $'\t')"
@@ -667,7 +683,14 @@ finish() {
     trap - EXIT
     trap '' HUP INT TERM PIPE       # a second Ctrl+C must not stop this part
     # The hotkeys must have one owner. Fcitx5 still has its own when the run ended before its new settings were written.
-    if "$REGISTERED" && [ "$status" -ne 0 ] && fcitx_has_hotkeys; then take_back_hotkeys || true; fi
+    if [ "$status" -ne 0 ] && "$REGISTERED"; then
+        if fcitx_has_hotkeys; then take_back_hotkeys || true; elif in_plasma; then register_shortcut; fi
+    elif [ "$status" -ne 0 ] && "$TAKEN_BACK"; then
+        take_back_hotkeys || true       # the signal may have come in the middle of it
+        fcitx_hotkeys
+        FILES=()
+        { collect_files && write_files; } || true
+    fi
     if [ "$status" -ne 0 ] && [ -n "${ENTRY:-}" ]; then
         select_entry "$ENTRY" || true
         start_service
@@ -957,7 +980,9 @@ final_message() {
     for i in "${GIVEN[@]}"; do names+=("${KEY_NAMES[$i]}"); done
     if fcitx_runs_under_kwin || { fcitx_runs && ! kwin_runs; }; then
         echo "$1 Fcitx5 is running."
-        if [ -n "$KEPT" ]; then
+        if [ "${#TAKEN[@]}" -eq "${#KEY_NAMES[@]}" ]; then
+            :
+        elif [ -n "$KEPT" ]; then
             echo "Press ${KEY_NAMES[0]} or ${KEY_NAMES[1]} in a text field, for example in Kate, to switch the layout."
         else
             echo "Press ${names[0]}${names[1]:+ or ${names[1]}} to switch the layout. The keys work everywhere in the Plasma session, also on the desktop."
@@ -1026,7 +1051,7 @@ main() {
             start_punto
         fi
         check_left_keys
-        final_message "Everything is set up already, no setting was changed."
+        if "$LEFT_REFUSED"; then final_message "Done."; else final_message "Everything is set up already, no setting was changed."; fi
         return
     fi
 
