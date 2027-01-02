@@ -24,6 +24,9 @@ layouts. Conversion is manual only: Punto never guesses or switches on its own.
 - Hotkeys and the exception list are set on KDE in the Fcitx5 settings, **Input Method → Configure addons → Punto** (on Ubuntu, Debian and Hyprland in the program **Fcitx 5 Configuration**, command `fcitx5-config-qt`), and on
   GNOME in the window that **Settings** in the menu of the panel icon opens.
 
+> **Illustrated guide to using Punto: [punto-guide.pdf](setup/punto-guide.pdf)** (PDF, 12 pages, in Russian). It shows every
+> action with examples, the hotkeys and how to change them, the icon, the exceptions, the limits, and what to do when a key does nothing.
+
 Limits on KDE: LibreOffice Writer in a Plasma session does not pass keys to Fcitx5 by default, so Punto does nothing there. Started with `QT_IM_MODULE=fcitx`, it gets plain **Pause**; the selection hotkeys stay off in LibreOffice.
 
 Limits on GNOME: the selection hotkeys are refused with a message in terminals, LibreOffice, xterm and other fields that
