@@ -141,6 +141,8 @@ second case. By hand, in this order:
 
 - In windows:
   1. **System Settings → Keyboard → Keyboard → Configure Switching…**: clear both keys under **Shortcuts** and **Change layout** under **Legacy Shortcuts**, **Apply**.
+     An option set for the whole system (`localectl status | grep Options` shows `grp:`) is not visible here. To switch it off, press **Key Bindings** at the top right of the **Keyboard** page,
+     tick **Configure keyboard options** and press **Apply**. This turns off the other options of the system too, so tick there those that you want to keep.
   2. **System Settings → Keyboard → Shortcuts**. When the list has **Switch the layout of Fcitx5**, choose it and go on with the keys. Otherwise choose **Add New → Command or
      Script…**, paste this line as the command, give it a name and press **Add**:
 
@@ -148,15 +150,18 @@ second case. By hand, in this order:
      sh -c "busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 Toggle >/dev/null 2>&1 || :"
      ```
 
-  3. On the right, under **Custom shortcuts**, press **Add…** and then Ctrl+Shift; once more **Add…** and Meta+Space; **Apply**. KDE asks when another action has the keys:
-     **Reassign** takes them from it. In a small window the button can be hidden, so make the window larger.
-  4. Start the program **Fcitx 5 Configuration**, open **Global Options** and remove every key of **Toggle Input Method** and **Enumerate Input Method Forward**, so that both are
+  3. When **Ctrl+Shift** and **Meta+Space** are there on the right already, go to step 4. Otherwise press **Add…** under **Custom shortcuts** and then Ctrl+Shift; once more **Add…** and
+     Meta+Space; **Apply**. KDE asks when another action has the keys: **Reassign** takes them from it. In a small window the button can be hidden, so make the window larger.
+     The button must then read **Ctrl+Shift**. When it reads **Control** or **Shift**, a switch option is still on: remove that key, because each press of it alone would switch the layout, do step 1
+     again and add Ctrl+Shift once more.
+  4. Start the program **Fcitx 5 Configuration** (its window is called **Fcitx Configuration**), open **Global Options** and remove every key of **Toggle Input Method** and **Enumerate Input Method Forward**, so that both are
      **Empty**; **Apply**. On Debian the first is named **Trigger Input Method**. Do not skip this step: when Fcitx5 and KDE both have the keys, one press switches twice.
-- By command, in a terminal of the Plasma session. The first two lines show the KDE options of your user and of the system: when there are others than those with `grp:`, write them,
-  separated by commas, between the quotes of the third line, also `punto:second_left`.
+- By command, in a terminal of the Plasma session. The first three lines show the KDE options of your user, whether they replace those of the system, and those of the system. When the first line shows
+  others than those with `grp:`, write them, separated by commas, between the quotes of the fourth line, also `punto:second_left`. Add those of the system only when the second line is not `true`.
 
   ```bash
   kreadconfig6 --file kxkbrc --group Layout --key Options
+  kreadconfig6 --file kxkbrc --group Layout --key ResetOldOptions
   localectl status | grep Options
   kwriteconfig6 --notify --file kxkbrc --group Layout --key Options ""
   kwriteconfig6 --notify --file kxkbrc --group Layout --key ResetOldOptions true
@@ -171,7 +176,7 @@ second case. By hand, in this order:
   ```
 
   Any other name is the action that has Ctrl+Shift (first line) or Meta+Space (second line). Free the keys in **System Settings → Keyboard → Shortcuts** before you go on, because KDE may give
-  them to both actions without a warning. Then make the shortcut. The last command takes the keys from Fcitx5 only when KDE has accepted both:
+  them to both actions without a warning. The switch of KDE itself is there under **System Services → Keyboard Layout Switcher**: open the action with its arrow, remove the key with the bin, **Apply**. Then make the shortcut. The last command takes the keys from Fcitx5 only when KDE has accepted both:
 
   ```bash
   mkdir -p ~/.local/share/kglobalaccel
@@ -186,7 +191,7 @@ second case. By hand, in this order:
   EOF
   shortcuts doRegister as 4 fcitx5-switch-layout.desktop _launch "Switch the layout of Fcitx5" "Switch the layout of Fcitx5"
   shortcuts setShortcutKeys 'asa(ai)u' 4 fcitx5-switch-layout.desktop _launch x x 2 4 83886112 0 0 0 4 268435488 0 0 0 6 |
-    grep '83886112.*268435488' && {
+    grep 83886112 | grep 268435488 && {
       for list in TriggerKeys EnumerateForwardKeys; do
         for key in 0 1 2 3; do kwriteconfig6 --file fcitx5/config --group Hotkey/$list --key $key --delete ""; done
         kwriteconfig6 --file fcitx5/config --group Hotkey --key $list ""
