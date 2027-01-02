@@ -343,7 +343,7 @@ hotkeys_of_fcitx() {
 }
 changes_nothing() { # the command line of run: one more run
     local first; first=$(state "$home")
-    run "$@"; exits 0; says already; says_not Removed; still "$home" "$first"
+    run "$@"; exits 0; says "set up already"; says_not Removed; still "$home" "$first"
 }
 
 # What the scenarios "is refused" have in common: nothing was installed or written.
@@ -634,7 +634,7 @@ part_options() {
         want cmp /tmp/changed "$(backups)/.config/kxkbrc"
         want grep -q -- '--notify --file kxkbrc .*LayoutList us$' /tmp/session/log
         want grep -q 'reloadConfig' /tmp/session/log
-        first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
+        first=$(state "$home"); run "$quick"; exits 0; says "set up already"; says_not Removed; still "$home" "$first"
         rm -rf "$home"
     done <<'EOF'
 compose:ralt,grp:ctrl_shift_toggle,caps:escape,grp:alt_shift_toggle|compose:ralt,caps:escape,punto:second_left
@@ -708,7 +708,7 @@ EOF
             says "Removed the KDE shortcut \"$next\": Ctrl+Shift, Meta+Space, Ctrl++"
             says "Removed the KDE shortcut \"$russian\": Ctrl+,"
             says "Removed the KDE shortcut \"Switch to Last-Used Keyboard Layout\": Meta+Alt+L"
-            first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
+            first=$(state "$home"); run "$quick"; exits 0; says "set up already"; says_not Removed; still "$home" "$first"
         fi
         case $shortcuts in
             follows)
@@ -813,7 +813,7 @@ part_taken() {
             else hotkeys_of_kde Meta+Space; fi
             [[ $list == second ]] || first=$(state "$home")
         done
-        says already; still "$home" "$first"; rm -rf "$home"
+        says "set up already"; still "$home" "$first"; rm -rf "$home"
     done
     check "Taken combination is left alone"
 
@@ -968,7 +968,7 @@ part_session() {
         ready_home known
         touch "$addon"; new_session running; /opt/session/addons "$enabled"
         first=$(state "$home")
-        run "$session"; exits 0; says already
+        run "$session"; exits 0; says "set up already"
         is "$(cat /tmp/session/fcitx5)" 4711; is "$(cat /tmp/session/log)" ''; want_not test -e /tmp/session/punto
         still "$home" "$first"; is "$(backups)" ''
         rm -rf "$home"
@@ -1022,7 +1022,7 @@ part_interrupted() {
         [[ $(sed -n '/Fcitx5 is running/,$p' /tmp/out) == *"log in again"* ]] || problem "the closing message asks for no new login"
         first=$(state "$home")
         run "$session" XDG_SESSION_TYPE=wayland QT_IM_MODULE=fcitx; exits 0
-        says already; says "im-config sets"; says "log in again"; still "$home" "$first"
+        says "set up already"; says "im-config sets"; says "log in again"; still "$home" "$first"
         # On X11 im-config is right to set them.
         rm -f "$home/.xinputrc"
         run "$session" XDG_SESSION_TYPE=x11 QT_IM_MODULE=fcitx; exits 0; says_not "im-config sets"; says_not "log in again"
