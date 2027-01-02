@@ -435,15 +435,19 @@ def good_hotkeys():
 
 def taken_keys(keyboard, where):
     """Ctrl+Shift belongs to another action, here the overview of KWin; Esc closes it."""
-    good = 0
+    good, notes = 0, []
     for _ in range(COUNT):
         before = active()
         keyboard.press(CTRL_SHIFT)
         time.sleep(0.8)
+        effects = bus('get-property', 'org.kde.KWin', '/Effects', 'org.kde.kwin.Effects', 'activeEffects') or []
         keyboard.chord('esc')
         time.sleep(0.5)
-        good += active() == before
-    report(f'Ctrl+Shift stays with its action ({where})', good)
+        if active() == before and 'overview' in effects:
+            good += 1
+        else:
+            notes.append(f'{before} -> {active()}, effects {effects}')
+    report(f'Ctrl+Shift stays with its action ({where})', good, COUNT, notes)
 
 
 def desktop(keyboard):
@@ -558,7 +562,12 @@ def quick(keyboard):
 
 def stopped(keyboard):
     entry = output('kreadconfig6', '--file', 'kwinrc', '--group', 'Wayland', '--key', 'InputMethod')
-    select = lambda value: subprocess.run(['kwriteconfig6', '--notify', '--file', 'kwinrc', '--group', 'Wayland', '--key', 'InputMethod', value])
+
+    def select(value):
+        subprocess.run(['kwriteconfig6', '--notify', '--file', 'kwinrc', '--group', 'Wayland', '--key', 'InputMethod', value])
+        # kwriteconfig6 sometimes ends before its notification is sent, so once more, as the script does it
+        output('busctl', '--user', 'emit', '/kwinrc', 'org.kde.kconfig.notify', 'ConfigChanged', 'a{saay}', '1', 'Wayland', '1', '11', *map(str, b'InputMethod'))
+
     running = lambda: output('pgrep', '-u', str(os.getuid()), '-x', 'fcitx5')
     if WAYLAND:
         select('')
