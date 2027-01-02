@@ -83,9 +83,11 @@ sudo systemctl restart systemd-localed; localectl status'
             taken)
                 on_vm "$in_session
 code=$((${2:-0x05000020}))"'
-busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" 4 kwin Overview KWin \
-    "Toggle Overview" 1 4 "$code" 0 0 0; sleep 2
-grep "^Overview=" ~/.config/kglobalshortcutsrc'
+give() { busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" 4 "$@"; }
+# KDE gives no action the keys of another one, so ours lets go first, as with "Reassign" in the settings window.
+give fcitx5-switch-layout.desktop _launch x x 0
+give kwin Overview KWin "Toggle Overview" 1 4 "$code" 0 0 0; sleep 2
+grep "^Overview=.*[a-z].*,.*,Toggle" ~/.config/kglobalshortcutsrc'
                 exit
                 ;;
             *) usage ;;

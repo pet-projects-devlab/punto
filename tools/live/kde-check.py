@@ -47,6 +47,7 @@ SHOTS = pathlib.Path.home() / 'shots'
 NAMES = {'keyboard-us': 'punto-flag-us', 'keyboard-ru': 'punto-flag-ru'}
 KDE_SWITCHER = 'KDE Keyboard Layout Switcher'
 VARIABLES = ('GTK_IM_MODULE', 'QT_IM_MODULE', 'XMODIFIERS', 'CLUTTER_IM_MODULE', 'SDL_IM_MODULE')
+OPENSUSE_START = pathlib.Path('/usr/etc/xdg/plasma-workspace/env/20-fcitx5-plasma-setup.sh')    # of its package of Fcitx5; only for X11 programs
 UNSAVED = pathlib.Path.home() / 'punto-unsaved.txt'
 SHORTCUT = 'fcitx5-switch-layout.desktop'
 CODES = {'Ctrl+Shift': (0x05000020, 0x06000000), 'Meta+Space': (0x10000020,)}
@@ -197,7 +198,11 @@ def session():
     if names != ['keyboard-us', 'keyboard-ru']:
         problems.append(f'group {group[0]!r} has {names}')
     if os.environ.get('XDG_SESSION_TYPE') == 'wayland':
-        problems += [f'{name}={os.environ[name]} is set' for name in VARIABLES if os.environ.get(name)]
+        for name in VARIABLES:
+            if name == 'XMODIFIERS' and OPENSUSE_START.exists():
+                print(f'    openSUSE itself sets {name}={os.environ.get(name)}')
+            elif os.environ.get(name):
+                problems.append(f'{name}={os.environ[name]} is set')
     report('Fcitx5 runs after login', int(not problems), 1, problems)
 
 
