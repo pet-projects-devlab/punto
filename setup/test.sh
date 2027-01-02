@@ -3,8 +3,8 @@
 #
 # Usage: setup/test.sh <name>|all, where name is ubuntu, debian, fedora, opensuse, arch or manjaro, or one of them with -hyprland
 #
-# The scenarios of the scripts for Hyprland are in setup/tests/hyprland.sh, those of one distribution in setup/tests/hyprland-<distro>.sh. Their
-# parts run at the same time, each in its own container; "setup/test.sh <name>-hyprland PART..." runs only these, see PARTS below.
+# The scenarios of the scripts for Hyprland are in setup/tests/hyprland.sh, those of one distribution in setup/tests/hyprland-<distro>.sh. The
+# parts run at the same time, each in its own container; "setup/test.sh <name> PART..." runs only these, see PARTS and KDE_PARTS below.
 #
 # PUNTO_TEST_CPUS is the number of processors for one target; without it a target gets its share of all but two.
 #
@@ -40,7 +40,7 @@ containerfile() { # name
     echo 'ARG DAY'
     case $1 in
         ubuntu | debian)
-            echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo libkf6config-bin systemd procps'
+            echo 'RUN echo $DAY && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y sudo libkf6config-bin systemd procps libxkbcommon-tools xkb-data'
             # im-config logs with systemd-cat, which fails without the journal of a running system.
             echo 'RUN rm /usr/bin/systemd-cat'
             ;;
@@ -57,17 +57,17 @@ containerfile() { # name
             # The mirrors of this repository often fail in containers; nothing here needs it.
             echo 'RUN echo $DAY && sed -i "s/^enabled=1/enabled=0/" /usr/share/dnf5/repos.d/fedora-cisco-openh264.repo'
             case $1 in
-                fedora) echo 'RUN dnf install -y sudo kf6-kconfig systemd procps-ng gawk findutils diffutils' ;;
+                fedora) echo 'RUN dnf install -y sudo kf6-kconfig libxkbcommon-utils systemd procps-ng gawk findutils diffutils' ;;
                 *) echo 'RUN dnf install -y sudo systemd procps-ng gawk findutils diffutils "dnf5-command(copr)" && dnf copr enable -y sdegler/hyprland && dnf install -y hyprland' ;;
             esac
             ;;
-        opensuse*) echo "RUN echo \$DAY && zypper -n refresh && zypper -n dup && zypper -n install sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kf6-kconfig) systemd procps gawk findutils diffutils shadow" ;;
+        opensuse*) echo "RUN echo \$DAY && zypper -n refresh && zypper -n dup && zypper -n install sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kf6-kconfig libxkbcommon-tools) systemd procps gawk findutils diffutils shadow" ;;
         manjaro*)
             # The image is months old: its keyring must come first.
             echo 'RUN echo $DAY && pacman -Sy --noconfirm archlinux-keyring manjaro-keyring && pacman-key --populate && pacman -Su --noconfirm'
-            echo "RUN pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig) procps-ng gawk diffutils"
+            echo "RUN pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig libxkbcommon xkeyboard-config) procps-ng gawk diffutils"
             ;;
-        arch*) echo "RUN echo \$DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig) procps-ng gawk diffutils" ;;
+        arch*) echo "RUN echo \$DAY && pacman -Syu --noconfirm && pacman -S --needed --noconfirm sudo $([[ $1 == *-hyprland ]] && echo hyprland || echo kconfig libxkbcommon xkeyboard-config) procps-ng gawk diffutils" ;;
     esac
     echo "$user"
 }
@@ -90,9 +90,9 @@ test_distro() { # name, parts
         podman cp "$here/tests/hyprland.sh" "$container:/root/hyprland.sh"
         podman cp "$here/tests/hyprland-${name%-hyprland}.sh" "$container:/root/hyprland-distro.sh"
         [[ $name != debian-* ]] || podman cp "$here/src/debian.sh" "$container:/root/kde-xinputrc"
-        test_parts "$name" "$container" "$image-ready" "${@:2}" || status=1
+        test_parts "$name" "$container" "$image-ready-$$" "${@:2}" || status=1
     else
-        podman exec "$container" bash /root/test.sh --inside "$name" || status=1
+        test_parts "$name" "$container" "$image-ready-$$" "${@:2}" || status=1
     fi
     podman kill "$container" >/dev/null
     return "$status"
@@ -100,9 +100,10 @@ test_distro() { # name, parts
 
 # The first part installs the packages; every other part starts from the state after it, in a container of its own.
 readonly PARTS=(files copies session punto keyboard variables bindings formats start own)
+readonly KDE_PARTS=(files options shortcuts hotkeys taken refused left right session interrupted)
 test_parts() { # name, container, image for the state after the first part, parts
     local part logs status=0 parts=("${@:4}")
-    [[ ${#parts[@]} -gt 0 ]] || parts=("${PARTS[@]}")
+    [[ ${#parts[@]} -gt 0 ]] || case $1 in *-hyprland) parts=("${PARTS[@]}") ;; *) parts=("${KDE_PARTS[@]}") ;; esac
     local -A containers=() pids=()
     podman exec "$2" bash /root/test.sh --inside "$1" first || status=1
     podman commit -q "$2" "$3" >/dev/null
@@ -181,7 +182,7 @@ installed() {
 state() { (cd "$1" && find . -printf '%P %y %m %l\n' | sort && find . -type f -print0 | sort -z | xargs -0r sha256sum); }
 backups() { find "$home/.config" -maxdepth 1 -name 'fcitx5-setup-backup-*' 2>/dev/null; }
 setting() { as_tester kreadconfig6 --file "$1" --group "$2" --key "$3"; }
-section() { awk -v name="[$1]" '/^\[/ { inside = $0 == name; next } inside && NF && !/^#/' "$config/fcitx5/config" | xargs; }
+section() { awk -v name="[$1]" '/^\[/ { inside = $0 == name; next } inside && NF && !/^#/' "$home/.config/fcitx5/config" | xargs; }
 im() { setting kwinrc Wayland InputMethod; }
 is() { [[ $1 == "$2" ]] || problem "\"$1\" instead of \"$2\""; }
 still() { # folder, its earlier state
@@ -213,7 +214,14 @@ selected_after() { [[ $(im) == /usr/share/applications/org.fcitx.Fcitx5.desktop 
 #   fcitx5    Fcitx5 runs; the content is its process number
 #   addons    the answer of Fcitx5 about its addons; a new Fcitx5 knows Punto when it is installed
 #   punto     the tray program runs
-#   shortcuts how the shortcut service behaves: follows, silent (answers, but the file stays) or stubborn (every change of the file is lost)
+#   shortcuts how the shortcut service treats the layout switcher: follows, silent (answers, but the file stays) or stubborn (every change of the
+#             file is lost)
+#   owners    the keys that the shortcut service knows: "code<TAB>action<TAB>its name<TAB>component<TAB>its name"
+#   service   how it treats a new shortcut: works, refuses (the answer has no key), ignores (the answer looks right) or mute (no answer at all)
+#   interrupt-keys  the script gets a signal right after the registration
+#   plasmashell     the shell runs; without kwin it is an X11 session
+#   kwin-age  seconds since the start of KWin
+#   journal, localectl, environment  what journalctl, localectl and "systemctl show-environment" print
 #   interrupt the script gets a signal when it clears the entry
 #   lost      the notifications of kwriteconfig6 get lost, as they sometimes do on a busy system: KWin hears only "busctl emit"
 #   slow      so many questions about addons a new Fcitx5 leaves unanswered: its process is there before its D-Bus name
@@ -221,9 +229,40 @@ make_session_stubs() {
     mkdir -p /opt/session
     stub /opt/session/sudo 'exit 0'
     stub /opt/session/punto 'exit 0'
-    stub /opt/session/ps 'case "$*" in *ppid=*) echo 1 ;; *) echo kwin_wayland ;; esac'
+    stub /opt/session/ps 'case "$*" in *ppid=*) echo 1 ;; *etimes=*) cat /tmp/session/kwin-age ;; *) echo kwin_wayland ;; esac'
     stub /opt/session/pkill 'rm -f /tmp/session/fcitx5'
-    stub /opt/session/systemctl 'exit 0'
+    stub /opt/session/systemctl 'case "$*" in *show-environment) cat /tmp/session/environment 2>/dev/null ;; esac; exit 0'
+    stub /opt/session/journalctl 'cat /tmp/session/journal 2>/dev/null'
+    stub /opt/session/localectl 'printf "System Locale: LANG=C.UTF-8\n    VC Keymap: us\n   X11 Layout: us\n"; [ ! -e /tmp/session/localectl ] || echo "  X11 Options: $(cat /tmp/session/localectl)"'
+    cat >/opt/session/accel <<'EOF'
+#!/bin/bash
+# The shortcut service: accel METHOD SIGNATURE ARGUMENTS
+owners=/tmp/session/owners service=$(cat /tmp/session/service) method=$1
+[ "$service" != mute ] || exit 1
+without() { awk -F '\t' -v component="$1" -v action="$2" '$4 != component || (action != "" && $2 != action)' "$owners" >"$owners.new"; mv "$owners.new" "$owners"; }
+case $method in
+    globalShortcutsByKey)
+        awk -F '\t' -v code="$4" '{ gsub(/"/, "\\\"") } $1 == code { printf "%s[\"%s\",\"%s\",\"%s\",\"%s\",\"default\",\"Default Context\",[%s],[0]]", comma, $2, $3, $4, $5, $1; comma = "," }
+            BEGIN { printf "{\"type\":\"a(ssssssaiai)\",\"data\":[[" } END { print "]]}" }' "$owners" ;;
+    setForeignShortcutKeys) echo "accel $*" >>/tmp/session/log; without "$4" "$5" ;;
+    unregister) echo "accel $*" >>/tmp/session/log; without "$3" "$4" ;;
+    doRegister)
+        echo "accel $*" >>/tmp/session/log
+        # as the real one does it
+        file=$HOME/.local/share/kglobalaccel/$4; grep -q "^#!" "$file" || sed -i "1i #!/usr/bin/env xdg-open" "$file" ;;
+    setShortcutKeys)
+        hotkeys=no; ! grep -qs "Control+Shift_L" "$HOME/.config/fcitx5/config" || hotkeys=yes
+        echo "accel $* fcitx5-hotkeys:$hotkeys" >>/tmp/session/log
+        component=$4 action=$5 name=$7 count=$8; shift 8
+        if [ "$service" = works ]; then
+            without "$component" "$action"
+            for ((; count > 0; count--)); do printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$action" "$name" "$component" "$name" >>"$owners"; shift 5; done
+        fi
+        [ "$service" = refuses ] && echo '{"type":"a(ai)","data":[[[[0,0,0,0]]]]}' || echo '{"type":"a(ai)","data":[[[[83886112,0,0,0]],[[268435488,0,0,0]]]]}'
+        if [ -e /tmp/session/interrupt-keys ]; then rm /tmp/session/interrupt-keys; kill -TERM $PPID; sleep 0.2; fi ;;
+esac
+EOF
+    chmod 755 /opt/session/accel
     stub /opt/session/systemd-run 'echo "systemd-run $*" >>/tmp/session/log; touch /tmp/session/punto'
     stub /opt/session/pgrep 'for name; do :; done
 case $name in kwin_wayland) name=kwin ;; esac
@@ -238,12 +277,15 @@ echo "dbus-send $* flags:$flags" >>/tmp/session/log'
         cat /tmp/session/addons ;;
     *"emit /kwinrc "*"1 Wayland 1 11 73 110 112 117 116 77 101 116 104 111 100") read_entry ;;
     *"emit /kxkbrc "*) echo "busctl $*" >>/tmp/session/log ;;
-    *setForeignShortcutKeys*)
+    *"setForeignShortcutKeys asa(ai) 4 KDE Keyboard Layout Switcher"*)
         echo "busctl $*" >>/tmp/session/log
         [ "$(cat /tmp/session/shortcuts)" = follows ] || exit 0
         while [ "$1" != setForeignShortcutKeys ]; do shift; done
+        /opt/session/accel "$@"
         entry=$(kreadconfig6 --file kglobalshortcutsrc --group "$4" --key "$5" | sed -E "s/^([^\\,]|\\\\.)*/none/")
+        [ "$entry" != none ] || entry="none,Meta+Alt+K,$5"
         /usr/bin/kwriteconfig6 --file kglobalshortcutsrc --group "$4" --key "$5" "$entry" ;;
+    *org.kde.KGlobalAccel*) while [ "$1" != org.kde.KGlobalAccel ]; do shift; done; shift; exec /opt/session/accel "$@" ;;
     *) exit 1 ;;
 esac'
     stub /opt/session/kwriteconfig6 'echo "kwriteconfig6 $*" >>/tmp/session/log
@@ -260,14 +302,49 @@ elif [ ! -e /tmp/session/fcitx5 ]; then echo $$ >/tmp/session/fcitx5; echo 2 >/t
     stub /opt/session/addons 'punto=; [ ! -e /usr/share/fcitx5/addon/punto.conf ] || punto=",[\"punto\",\"Punto\",\"Converts \\\"text\\\", [a]\",1,true,$1,false,[],[]]"
 printf "%s\n" "{\"type\":\"a(sssibbbasas)\",\"data\":[[[\"clipboard\",\"Clipboard\",\"\",1,true,false,false,[\"punto\"],[]]$punto,[\"xcb\",\"XCB\",\"\",1,true,true,false,[],[]]]]}" >/tmp/session/addons'
 }
+readonly SHORTCUT=fcitx5-switch-layout.desktop SHORTCUT_NAME='Switch the layout of Fcitx5'
+readonly SHORTCUT_FILE=.local/share/kglobalaccel/$SHORTCUT
+owner() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-$4}" >>/tmp/session/owners; }    # code, action, its name, component, its name
+own_keys() { awk -F '\t' -v own="$SHORTCUT" '$4 == own { print $1 }' /tmp/session/owners | sort -n | xargs; }
 new_session() { # stopped or running: Fcitx5 at the start
     rm -rf /tmp/session; mkdir /tmp/session
-    touch /tmp/session/log /tmp/session/kwin; echo follows >/tmp/session/shortcuts
+    touch /tmp/session/log /tmp/session/kwin /tmp/session/owners; echo follows >/tmp/session/shortcuts; echo works >/tmp/session/service
+    echo 1000 >/tmp/session/kwin-age
+    # After a login KDE has the shortcut from the file of an earlier run.
+    local keys; keys=$(sed -n 's/^X-KDE-Shortcuts=//p' "$home/$SHORTCUT_FILE" 2>/dev/null || true)
+    [[ $keys != *Ctrl+Shift* ]] || owner 83886112 _launch "$SHORTCUT_NAME" "$SHORTCUT"
+    [[ $keys != *Meta+Space* ]] || owner 268435488 _launch "$SHORTCUT_NAME" "$SHORTCUT"
     [[ $1 == stopped ]] || { echo 4711 >/tmp/session/fcitx5; /opt/session/addons true; }
     chown -R tester /tmp/session
 }
 logged() { grep -nF -- "$1" /tmp/session/log | head -n 1 | cut -d: -f1; }   # the line of the first such call
 before() { [[ -n $(logged "$1") && -n $(logged "$2") && $(logged "$1") -lt $(logged "$2") ]] || problem "not in this order: $1, $2"; }
+
+# What an earlier version of the script left: the hotkeys in Fcitx5, no shortcut and no option for the left keys.
+old_home() { # name
+    ready_home "$1"
+    rm -rf "$home/.config/xkb" "$home/$SHORTCUT_FILE"
+    sed -i '/^Options=/d; /^ResetOldOptions=/d' "$home/.config/kxkbrc"
+    sed -i '/^TriggerKeys=$/d; /^EnumerateForwardKeys=$/d; /^\[Hotkey\/TriggerKeys\]$/d; /^\[Hotkey\/EnumerateForwardKeys\]$/d' "$home/.config/fcitx5/config"
+    printf '\n[Hotkey/TriggerKeys]\n0=Control+Shift_L\n1=Shift+Control_L\n\n[Hotkey/EnumerateForwardKeys]\n0=Super+space\n' >>"$home/.config/fcitx5/config"
+    printf '[KDE Keyboard Layout Switcher]\nSwitch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,Last\nSwitch to Next Keyboard Layout=Ctrl+Shift+,Meta+Alt+K,Next\n' |
+        put_file "$home/.config/kglobalshortcutsrc"
+}
+# Who has the layout hotkeys: KDE alone, for the combinations in the list, or Fcitx5 alone.
+hotkeys_of_kde() { # text in the file of KDE, code...
+    is "$(sed -n 's/^X-KDE-Shortcuts=//p' "$home/$SHORTCUT_FILE" 2>/dev/null)" "$1"
+    is "$(section Hotkey/TriggerKeys)$(section Hotkey/EnumerateForwardKeys)" ''
+    [[ $# -eq 1 ]] || is "$(own_keys)" "${*:2}"
+}
+hotkeys_of_fcitx() {
+    is "$(section Hotkey/TriggerKeys)" '0=Control+Shift_L 1=Shift+Control_L'; is "$(section Hotkey/EnumerateForwardKeys)" '0=Super+space'
+    want_not test -e "$home/$SHORTCUT_FILE"
+    [[ ! -e /tmp/session/owners ]] || is "$(own_keys)" ''
+}
+changes_nothing() { # the command line of run: one more run
+    local first; first=$(state "$home")
+    run "$@"; exits 0; says already; says_not Removed; still "$home" "$first"
+}
 
 # What the scenarios "is refused" have in common: nothing was installed or written.
 nothing_done() {
@@ -281,9 +358,21 @@ os_release() { # sed commands: a changed copy of the original file
     sed "$@" /root/os-release >/etc/os-release
 }
 
-inside() {
+inside() { # name, part
     distro=$1 script=fcitx5-setup-$1.sh failed=0
-    local config std=/usr/share/applications/org.fcitx.Fcitx5.desktop list before first other release expected run_command change
+    part_$2
+    [[ $2 == first ]] || echo "end of $2"
+    exit "$failed"
+}
+
+# What the parts share. Most runs skip the package manager, which takes most of the time, and most cases in a session use one made of stubs.
+readonly std=/usr/share/applications/org.fcitx.Fcitx5.desktop
+readonly quick=PATH=/opt/quick:/usr/bin:/bin session=PATH=/opt/session:/usr/bin:/bin
+readonly next='Switch to Next Keyboard Layout' both='83886112 268435488' overview='Toggle "Overview"'
+home=/home/tester config=/home/tester/.config
+
+part_first() {
+    local list before first other expected change
     case $distro in
         ubuntu) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Ubuntu 26.04' ;;
         debian) list='fcitx5 fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 fcitx5-config-qt im-config dbus-bin' expected='Debian 13' ;;
@@ -361,9 +450,8 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
 
     # --- the first run
     run; exits 0
-    # The packages are there now: from here on most runs skip the package manager, which takes most of the time.
     mkdir -p /opt/quick; stub /opt/quick/sudo 'exit 0'
-    local quick=PATH=/opt/quick:/usr/bin:/bin
+    make_session_stubs
     check "Script works as a single file"
     cp /tmp/out /tmp/first-run
     for package in $list; do want installed "$package"; done
@@ -379,14 +467,13 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     is "$(setting kxkbrc Layout VariantList)" ''; is "$(setting kxkbrc Layout DisplayNames)" ''
     is "$(grep -E '^(Name|DefaultIM|Default Layout)=' "$config/fcitx5/profile" | xargs)" \
         "$(echo 'Name="Группа 1" Default Layout=us DefaultIM=keyboard-ru Name=keyboard-us Name=keyboard-ru' | xargs)"
-    is "$(section Hotkey/TriggerKeys)" '0=Control+Shift_L 1=Shift+Control_L'
-    is "$(section Hotkey/EnumerateForwardKeys)" '0=Super+space'
-    for list in AltTriggerKeys EnumerateGroupForwardKeys EnumerateGroupBackwardKeys; do
+    is "$(setting kxkbrc Layout Options)" punto:second_left; is "$(setting kxkbrc Layout ResetOldOptions)" true
+    for list in TriggerKeys EnumerateForwardKeys AltTriggerKeys EnumerateGroupForwardKeys EnumerateGroupBackwardKeys; do
         want grep -qxF "[Hotkey/$list]" "$config/fcitx5/config"
         is "$(section "Hotkey/$list")" ''
     done
     want grep -qx 'ModifierOnlyKeyTimeout=600' "$config/fcitx5/config"
-    want_not grep -qi 'Control+space' "$config/fcitx5/config"
+    want_not grep -qiE '^[0-9]+=' "$config/fcitx5/config"
     want grep -qx 'ShareInputState=All' "$config/fcitx5/config"
     want grep -qx 'ShowInputMethodInformation=False' "$config/fcitx5/config"
     want grep -qx 'showInputMethodInformationWhenFocusIn=False' "$config/fcitx5/config"
@@ -467,20 +554,24 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     still "$home" "$first"; is "$(backups)" ''
     sed -i 's/^Layout=$/# Layout=/' "$config/fcitx5/profile"
     sed -i 's/^EnumerateWithTriggerKeys=True$/# &/; s/^\[Behavior\]$/&\n# Active By Default\nActiveByDefault=False/
-        /^\[Hotkey\/EnumerateGroup/d; /^\[Hotkey\/AltTriggerKeys/d; s/^\[Hotkey\]$/&\nAltTriggerKeys=\nEnumerateGroupForwardKeys=\nEnumerateGroupBackwardKeys=/' "$config/fcitx5/config"
+        /^\[Hotkey\/Enumerate/d; /^\[Hotkey\/AltTriggerKeys/d; /^\[Hotkey\/TriggerKeys/d; s/^\[Hotkey\]$/&\nTriggerKeys=\nEnumerateForwardKeys=\nAltTriggerKeys=\nEnumerateGroupForwardKeys=\nEnumerateGroupBackwardKeys=/' "$config/fcitx5/config"
     first=$(state "$home")
     run; exits 0
     still "$home" "$first"; is "$(backups)" ''
     check "Second run changes nothing"
 
+}
+
+part_files() {
+    local change file first other
     # --- a setting that was changed is found and put back, the old file is in the backup
-    local file
-    for change in 'fcitx5/config:s/Super+space/Alt+space/' 'fcitx5/config:s/^EnumerateGroupForwardKeys=$/[Hotkey\/EnumerateGroupForwardKeys]\n0=Super+space/' \
+    for change in 'fcitx5/config:s/^TriggerKeys=$/[Hotkey\/TriggerKeys]\n0=Control+Shift_L/' 'xkb/rules/evdev:/second_left/d' 'xkb/symbols/punto:s/Shift_R/Shift_L/' 'fcitx5/config:s/^EnumerateGroupForwardKeys=$/[Hotkey\/EnumerateGroupForwardKeys]\n0=Super+space/' \
         'fcitx5/config:/^EnumerateGroupForwardKeys=$/d' 'fcitx5/config:s/ShareInputState=All/ShareInputState=No/' \
         'fcitx5/profile:s/keyboard-ru/keyboard-by/' 'fcitx5/profile:/Items\/1/,/Layout/d' 'kxkbrc:s/^LayoutList=us/LayoutList=us,ru/' \
         'kwinrc:s/^InputMethod=.*/InputMethod=/' 'systemd/user/fcitx5-layout-osd.service:s/always/no/'; do
         ready_home change
         file=$home/.config/${change%%:*}
+        [[ -e $file ]] || { problem "$file is missing"; rm -rf "$home"; continue; }
         sed -i "${change#*:}" "$file"; cp -a "$file" /tmp/changed
         run "$quick"; exits 0
         want cmp /tmp/changed "$(backups)/.config/${change%%:*}"
@@ -504,7 +595,7 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     says "$other"
     is "$(im)" "$std"; is "$(setting kxkbrc Layout LayoutList)" us; is "$(setting kxkbrc Layout VariantList)" ''
     # settings the script does not own stay
-    is "$(setting kwinrc Compositing Enabled)" true; is "$(setting kxkbrc Layout Options)" ''
+    is "$(setting kwinrc Compositing Enabled)" true; is "$(setting kxkbrc Layout Options)" punto:second_left
     first=$(state "$home"); run; exits 0; still "$home" "$first"
 
     # Configuration and data folders outside the home folder: their backup is inside the backup folder too.
@@ -518,9 +609,20 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
     want_not test -e "$home/.config/fcitx5"
     check "Changed files are backed up"
 
-    # --- the layout switching of KDE; most cases in a session made of stubs
-    make_session_stubs
-    local session=PATH=/opt/session:/usr/bin:/bin options kept shortcuts next='Switch to Next Keyboard Layout' russian='Switch keyboard layout to Русская'
+    # --- kwinrc without the group, and an entry the user chose
+    new_home /home/tester/nogroup
+    printf '[Compositing]\nEnabled=true\n' | put_file "$home/.config/kwinrc"
+    run; exits 0; is "$(im)" "$std"
+    new_home /home/tester/entry
+    printf '[Wayland]\nInputMethod=/home/tester/My-FCITX5-wrapper.desktop\n' | put_file "$home/.config/kwinrc"
+    run; exits 0; is "$(im)" /home/tester/My-FCITX5-wrapper.desktop
+    check "Selected Fcitx5 entry is kept"
+
+}
+
+# --- the layout switching of KDE
+part_options() {
+    local options kept list first own reset system named place
     while IFS='|' read -r options kept; do
         new_home /home/tester/options
         printf '[Layout]\nLayoutList=us,ru\nOptions=%s\nResetOldOptions=true\n' "$options" | put_file "$home/.config/kxkbrc"
@@ -535,12 +637,50 @@ InputMethod=/usr/share/applications/other.desktop' | put_file "$home/.config/kwi
         first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
         rm -rf "$home"
     done <<'EOF'
-compose:ralt,grp:ctrl_shift_toggle,caps:escape,grp:alt_shift_toggle|compose:ralt,caps:escape
-grp:lctrl_lshift_toggle|
-compose:ralt, grp:win_space_toggle , grp_led:scroll|compose:ralt,grp_led:scroll
+compose:ralt,grp:ctrl_shift_toggle,caps:escape,grp:alt_shift_toggle|compose:ralt,caps:escape,punto:second_left
+grp:lctrl_lshift_toggle|punto:second_left
+compose:ralt, grp:win_space_toggle , grp_led:scroll|compose:ralt,grp_led:scroll,punto:second_left
 EOF
     check "KDE layout options are removed"
 
+    # own options | ResetOldOptions | options of the system | wanted | named
+    while IFS='|' read -r own reset system kept named; do
+        for place in variable environment localectl; do
+            new_home /home/tester/system
+            printf '[Layout]\nLayoutList=us\nOptions=%s\nResetOldOptions=%s\n' "$own" "$reset" | put_file "$home/.config/kxkbrc"
+            new_session stopped
+            case $place in
+                variable) list=XKB_DEFAULT_OPTIONS=$system ;;
+                environment) list=XKB_DEFAULT_OPTIONS=; echo "XKB_DEFAULT_OPTIONS=$system" >/tmp/session/environment ;;
+                localectl) list=XKB_DEFAULT_OPTIONS=; echo "$system" >/tmp/session/localectl ;;
+            esac
+            run "$session" "$list"; exits 0
+            is "$(setting kxkbrc Layout Options)" "$kept"; is "$(setting kxkbrc Layout ResetOldOptions)" true
+            if [[ -n $named ]]; then says "$named (set for the whole system)"; else says_not "whole system"; fi
+            changes_nothing "$session" "$list"
+            rm -rf "$home"
+        done
+    done <<'EOF'
+||grp:ctrl_shift_toggle,compose:ralt|compose:ralt,punto:second_left|grp:ctrl_shift_toggle
+caps:escape,compose:ralt|false| grp:ctrl_shift_toggle , compose:ralt|compose:ralt,caps:escape,punto:second_left|grp:ctrl_shift_toggle
+||grp:alt_shift_toggle|punto:second_left|grp:alt_shift_toggle
+caps:escape|true|grp:ctrl_shift_toggle,compose:ralt|caps:escape,punto:second_left|
+EOF
+    # A system option of the right keys: ours is not added, but the other one still goes.
+    new_home /home/tester/system; new_session stopped; echo 'compose:rctrl,grp:ctrl_shift_toggle' >/tmp/session/localectl
+    run "$session"; exits 0; is "$(setting kxkbrc Layout Options)" compose:rctrl; is "$(setting kxkbrc Layout ResetOldOptions)" true; says "compose:rctrl gives"
+    changes_nothing "$session"; rm -rf "$home"
+    check "System-wide layout option is switched off"
+
+    new_home /home/tester/system; new_session stopped; echo compose:ralt,terminate:ctrl_alt_bksp >/tmp/session/localectl
+    run "$session"; exits 0; is "$(setting kxkbrc Layout Options)" compose:ralt,terminate:ctrl_alt_bksp,punto:second_left; says_not "whole system"
+    changes_nothing "$session"; rm -rf "$home"
+    check "Harmless system options keep working"
+
+}
+
+part_shortcuts() {
+    local shortcuts list first russian='Switch keyboard layout to Русская'
     for shortcuts in follows silent stubborn "no session"; do
         new_home /home/tester/shortcuts
         put_file "$home/.config/kglobalshortcutsrc" <<'EOF'
@@ -557,17 +697,17 @@ EOF
         new_session stopped; echo "$shortcuts" >/tmp/session/shortcuts
         if [[ $shortcuts == "no session" ]]; then run "$quick"; else run "$session"; fi
         exits 0
-        want cmp /tmp/changed "$(backups)/.config/kglobalshortcutsrc"
+        [[ $shortcuts == stubborn ]] || want cmp /tmp/changed "$(backups)/.config/kglobalshortcutsrc"
         want grep -qx 'Overview=Meta+Shift+W,Meta+W,Toggle Overview' "$home/.config/kglobalshortcutsrc"
-        want grep -q '^Switch to Last-Used Keyboard Layout=Meta+Alt+L,Meta+Alt+L,' "$home/.config/kglobalshortcutsrc"
         if [[ $shortcuts == stubborn ]]; then
             says "Warning: the KDE shortcut \"$next\""; says_not "Removed the"
         else
-            for list in "$next" "$russian"; do
+            for list in "$next" "$russian" 'Switch to Last-Used Keyboard Layout'; do
                 [[ $(setting kglobalshortcutsrc 'KDE Keyboard Layout Switcher' "$list") == none,* ]] || problem "$shortcuts: $list is not none"
             done
             says "Removed the KDE shortcut \"$next\": Ctrl+Shift, Meta+Space, Ctrl++"
             says "Removed the KDE shortcut \"$russian\": Ctrl+,"
+            says "Removed the KDE shortcut \"Switch to Last-Used Keyboard Layout\": Meta+Alt+L"
             first=$(state "$home"); run "$quick"; exits 0; says already; says_not Removed; still "$home" "$first"
         fi
         case $shortcuts in
@@ -579,6 +719,14 @@ EOF
         esac
         rm -rf "$home"
     done
+    # The defaults act also when they are not in the file.
+    for shortcuts in follows "no session"; do
+        new_home /home/tester/defaults; new_session stopped
+        if [[ $shortcuts == follows ]]; then run "$session"; else run "$quick"; fi
+        exits 0; says 'Meta+Alt+K'; says 'Meta+Alt+L'
+        is "$(grep -c '^Switch to .*=none,' "$home/.config/kglobalshortcutsrc")" 2
+        changes_nothing "$quick"; rm -rf "$home"
+    done
     check "KDE layout shortcuts are cleared"
 
     new_home /home/tester/keyboard
@@ -588,18 +736,221 @@ EOF
         put_file "$home/.config/kglobalshortcutsrc"
     cp -a "$home/.config" /tmp/keyboard
     new_session stopped
-    run "$session"; exits 0; says_not Removed
+    run "$session"; exits 0; says_not "Removed from"
     want cmp /tmp/keyboard/kcminputrc "$home/.config/kcminputrc"
-    want cmp /tmp/keyboard/kglobalshortcutsrc "$home/.config/kglobalshortcutsrc"
+    for list in 'other=none,none,' '_k_friendly_name=x,y,z' 'Overview=Ctrl+F1,Meta+W,'; do want grep -qxF "$list" "$home/.config/kglobalshortcutsrc"; done
     is "$(setting kxkbrc Layout Model)" pc104; is "$(setting kxkbrc Layout SwitchMode)" Window
-    is "$(setting kxkbrc Layout Options)" 'compose:ralt, caps:escape'
+    is "$(setting kxkbrc Layout Options)" 'compose:ralt,caps:escape,punto:second_left'
     check "Other KDE keyboard settings stay"
 
+}
+
+# --- the hotkeys as a shortcut of KDE
+part_hotkeys() {
+    local mode own_command file
+    hotkeys_of_kde Ctrl+Shift,Meta+Space
+    want_not grep -q "$SHORTCUT" "$home/.config/kglobalshortcutsrc"
+    # Its command works like the one of a shortcut: it ends well although no Fcitx5 is there, and asks for none.
+    own_command=$(sed -n 's/^Exec=//p' "$home/$SHORTCUT_FILE")
+    want grep -q -- --auto-start=no <<<"$own_command"; want eval "$own_command"
+    new_home /home/tester/global; new_session stopped
+    run "$session"; exits 0
+    hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
+    want grep -q "^accel setShortcutKeys .* 2 4 83886112 0 0 0 4 268435488 0 0 0 6 " /tmp/session/log
+    want_not grep -q 'setShortcutKeys.*100663296' /tmp/session/log
+    changes_nothing "$session"
+    # The user changed or removed it: the next run sets it again.
+    sed -i 's/Ctrl+Shift,//' "$home/$SHORTCUT_FILE"; run "$session"; exits 0; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
+    : >/tmp/session/owners; run "$session"; exits 0; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
+    printf '\n[services][%s]\n_launch=Ctrl+F5\n' "$SHORTCUT" >>"$home/.config/kglobalshortcutsrc"
+    run "$quick"; exits 0; want grep -qxF '_launch=Ctrl+Shift\tMeta+Space' "$home/.config/kglobalshortcutsrc"
+    sed -i 's/^_launch=.*/_launch=Meta+Space\\tCtrl+Shift+/' "$home/.config/kglobalshortcutsrc"; changes_nothing "$quick"
+    rm -rf "$home"
+    check "Global hotkeys are written"
+
+    for mode in "$session" "$quick"; do
+        old_home upgrade; cp -a "$home/.config" /tmp/old-config
+        new_session running; owner 100663296 "$next" Next 'KDE Keyboard Layout Switcher'
+        run "$mode"; exits 0
+        if [[ $mode == "$session" ]]; then
+            hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"; says "everywhere"
+            want grep -q '^accel setShortcutKeys .*fcitx5-hotkeys:yes$' /tmp/session/log
+        else hotkeys_of_kde Ctrl+Shift,Meta+Space; fi
+        want grep -q "^$next=none," "$home/.config/kglobalshortcutsrc"
+        is "$(setting kxkbrc Layout Options)" punto:second_left
+        for file in fcitx5/config kglobalshortcutsrc kxkbrc; do want cmp "/tmp/old-config/$file" "$(backups)/.config/$file"; done
+        want_not test -e "$(backups)/.config/kwinrc"      # it is the same in the end
+        changes_nothing "$mode"; rm -rf "$home" /tmp/old-config
+    done
+    check "Earlier setup is upgraded"
+
+    for file in hyprland-session.target.d/fcitx5-setup.conf fcitx5-setup-hyprland.path; do
+        new_home /home/tester/both; new_session running; echo x | put_file "$home/.config/systemd/user/$file"
+        run "$session"; exits 0; says "the last run wins"
+        rm "$home/.config/systemd/user/$file"; run "$session"; exits 0; says_not Hyprland
+        rm -rf "$home"
+    done
+    want grep -q '^# .*Hyprland' "/home/tester/$script"
+    check "Hyprland setup of the same user is named"
+}
+
+part_taken() {
+    local holder mode list first own_command
+    # Another action has a combination: in a session under either code, without one in either form of the file.
+    for holder in 83886112 100663296 Ctrl+Shift 'Meta+F1\tCtrl+Shift+' service; do
+        old_home taken; new_session running; mode=$session
+        case $holder in
+            [0-9]*) owner "$holder" Overview "$overview" kwin KWin ;;
+            service) mode=$quick; printf '[services][org.kde.konsole.desktop]\n_launch=Ctrl+Shift\n' | put_file "$home/.config/kglobalshortcutsrc" ;;
+            *) mode=$quick; printf '[kwin]\nOverview=%s,Meta+W,%s\n' "$holder" "$overview" | put_file "$home/.config/kglobalshortcutsrc" ;;
+        esac
+        for list in first second; do
+            run "$mode"; exits 0
+            if [[ $holder == service ]]; then says org.kde.konsole; else says "$overview"; fi
+            says "System Settings"; says_not "Press Left Ctrl"
+            if [[ $mode == "$session" ]]; then
+                says "Press Super+Space"; hotkeys_of_kde Meta+Space 268435488; want grep -q "^$holder" /tmp/session/owners
+            else hotkeys_of_kde Meta+Space; fi
+            [[ $list == second ]] || first=$(state "$home")
+        done
+        says already; still "$home" "$first"; rm -rf "$home"
+    done
+    check "Taken combination is left alone"
+
+    for mode in "$session" "$quick"; do
+        old_home taken; new_session running
+        printf '[kwin]\nOverview=Ctrl+Shift,Meta+W,%s\nCube=Meta+Space,none,Cube\n' "$overview" | put_file "$home/.config/kglobalshortcutsrc"
+        owner 83886112 Overview "$overview" kwin KWin; owner 268435488 Cube Cube kwin KWin
+        run "$mode"; exits 0; hotkeys_of_fcitx; says "$overview"; says Cube; says "text fields only"; says_not everywhere
+        changes_nothing "$mode"; says "text fields only"; rm -rf "$home"
+    done
+    check "Both combinations taken"
+
+    for mode in "$session" "$quick"; do
+        for own_command in "$(sed -n 's/^Exec=//p' "/home/tester/$SHORTCUT_FILE")" 'fcitx5-remote -t'; do
+            old_home own; new_session running
+            printf '[Desktop Entry]\nName=My switch\nExec=%s\n' "$own_command" | put_file "$home/.local/share/applications/net.local.sh.desktop"
+            printf '[services][net.local.sh.desktop]\n_launch=Ctrl+Shift\n' | put_file "$home/.config/kglobalshortcutsrc"
+            owner 83886112 _launch 'My switch' net.local.sh.desktop
+            run "$mode"; exits 0; says "My switch"; says_not "stays there"
+            if [[ $mode == "$session" ]]; then hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"; want_not grep -q net.local /tmp/session/owners
+            else hotkeys_of_kde Ctrl+Shift,Meta+Space; want grep -qx '_launch=none' "$home/.config/kglobalshortcutsrc"; fi
+            changes_nothing "$mode"; rm -rf "$home"
+        done
+    done
+    check "Own shortcut for the same switch is replaced"
+
+}
+
+part_refused() {
+    local mode list
+    for mode in refuses ignores mute; do
+        old_home refused; new_session running; echo "$mode" >/tmp/session/service
+        run "$session"; exits 0; hotkeys_of_fcitx; says "text fields only"; says_not everywhere
+        want_not grep -q "$SHORTCUT" "$home/.config/kglobalshortcutsrc"
+        list=$(backups); run "$session"; exits 0; hotkeys_of_fcitx; is "$(backups)" "$list"
+        echo works >/tmp/session/service; run "$session"; exits 0; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
+        rm -rf "$home"
+    done
+    check "Refused shortcut keeps the Fcitx5 hotkeys"
+
+    old_home cut; new_session running; touch /tmp/session/interrupt-keys
+    run "$session"; fails; want_not test -e /tmp/session/interrupt-keys; hotkeys_of_fcitx; selected_after "a signal"
+    rm -rf "$home"
+    check "Interrupted run keeps a hotkey"
+
+    ready_home cut; new_session running; : >/tmp/session/owners; touch /tmp/session/interrupt-keys
+    run "$session"; fails; want_not test -e /tmp/session/interrupt-keys; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"; selected_after "a signal"
+    rm -rf "$home"
+    check "Interrupted repeated run keeps the shortcut"
+
+}
+
+# --- only the left keys, on Wayland
+part_left() {
+    local list own
+    new_home /home/tester/left; new_session running
+    run "$session"; exits 0; says "Until the next login the right Ctrl and Shift"; changes_nothing "$session"; says "Until the next login"
+    echo -5 >/tmp/session/kwin-age; changes_nothing "$session"; says_not "right Ctrl"
+    # A change inside a folder that KWin knows acts at once.
+    rm "$home/.config/xkb/symbols/punto"; run "$session"; exits 0; says_not "right Ctrl"; want test -s "$home/.config/xkb/symbols/punto"
+    rm /tmp/session/kwin; touch /tmp/session/plasmashell; run "$session"; exits 0; says "In an X11 session the right Ctrl and Shift"
+    check "Login is named only when it is needed"
+    rm -rf "$home"
+
+    new_home /home/tester/left; new_session running; echo -5 >/tmp/session/kwin-age
+    printf '[Layout]\nOptions=compose:ralt\nResetOldOptions=true\n' | put_file "$home/.config/kxkbrc"
+    echo 'kwin_xkbcommon: XKB: Unrecognized RMLVO option "punto:second_left" was ignored' >/tmp/session/journal
+    run "$session"; exits 0; says "KWin ignores"; is "$(setting kxkbrc Layout Options)" compose:ralt,punto:second_left; changes_nothing "$session"; says "KWin ignores"
+    for own in '' '! option = symbols'$'\n''  my:key = +my(key)'; do
+        rm -rf "$home/.config/xkb"; [[ -z $own ]] || echo "$own" | put_file "$home/.config/xkb/rules/evdev"
+        echo 'Could not create xkb keymap from configuration' >/tmp/session/journal
+        for list in first second; do
+            run "$session"; exits 0; says "right Ctrl and Shift switch the layout too"; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
+            is "$(setting kxkbrc Layout Options)" compose:ralt; is "$(cat "$home/.config/xkb/rules/evdev" 2>/dev/null)" "$own"; want_not test -e "$home/.config/xkb/symbols"
+        done
+    done
+    check "Keyboard option is refused"
+    rm -rf "$home"
+
+    new_home /home/tester/left
+    own='! include %S/evdev'$'\n\n''! option = symbols'$'\n''  my:key = +my(key)'
+    echo "$own" | put_file "$home/.config/xkb/rules/evdev"; printf 'xkb_symbols "key" { replace key <MENU> { [ F13 ] }; };\n' | put_file "$home/.config/xkb/symbols/my"
+    run "$quick"; exits 0; is "$(head -n 4 "$home/.config/xkb/rules/evdev")" "$own"; is "$(cat "$(backups)/.config/xkb/rules/evdev")" "$own"
+    is "$(grep -c '>>> fcitx5-setup' "$home/.config/xkb/rules/evdev")" 1
+    changes_nothing "$quick"
+    # The library of this system builds the map: our option, the own one and one of the system together.
+    for list in my:key compose:ralt,my:key,punto:second_left; do
+        as_tester xkbcli compile-keymap --rules evdev --layout us --options "$list" >/tmp/keymap 2>/tmp/keymap-errors || problem "$list: $(head -n 3 /tmp/keymap-errors)"
+        want grep -q F13 /tmp/keymap
+        case $list in *punto*) is "$(grep -cE '<(RTSH|RCTL)>.*' /tmp/keymap)" "$(grep -cE '<(RTSH|RCTL)>' /tmp/keymap)"; is "$(grep -c VoidSymbol /tmp/keymap)" 2; want grep -q Multi_key /tmp/keymap ;;
+            *) want_not grep -q VoidSymbol /tmp/keymap ;; esac
+    done
+    check "Own keyboard rules stay"
+    rm -rf "$home"
+
+}
+
+part_right() {
+    local own place
+    for own in compose:rctrl compose:rctrl-altgr shift:both_capslock lv3:switch altwin:ctrl_alt_win lv5:rctrl_switch ctrl:swap_rwin_rctl; do
+        for place in user system; do
+            new_home /home/tester/left; new_session running
+            if [[ $place == user ]]; then printf '[Layout]\nOptions=caps:escape,%s\n' "$own" | put_file "$home/.config/kxkbrc"; else echo "$own" >/tmp/session/localectl; fi
+            run "$session"; exits 0; says "right Ctrl and Shift switch the layout too"; says "$own"
+            if [[ $place == user ]]; then is "$(setting kxkbrc Layout Options)" "caps:escape,$own"; else is "$(setting kxkbrc Layout Options)" ''; fi
+            is "$(setting kxkbrc Layout ResetOldOptions)" ''; want_not test -e "$home/.config/xkb"
+            changes_nothing "$session"; rm -rf "$home"
+        done
+    done
+    # These do not touch the right keys, and a grp: option goes away first.
+    new_home /home/tester/left; printf '[Layout]\nOptions=ctrl:swapcaps,grp:rctrl_toggle,compose:ralt\n' | put_file "$home/.config/kxkbrc"
+    run "$quick"; exits 0; is "$(setting kxkbrc Layout Options)" ctrl:swapcaps,compose:ralt,punto:second_left; rm -rf "$home"
+    check "Own option for the right keys stays"
+
+    # --- the popup program
+    mkdir -p /opt/popup; rm -f /tmp/popups
+    stub /opt/popup/dbus-monitor 'say() { echo "$1" >/tmp/popup-state; echo "method call time=1 sender=:1.5 member=$2"; sleep 0.5; }
+sleep 0.5; say 2 Toggle; say 2 NewIcon; say 2 Toggle; say 1 NewIcon; say 1 Toggle; say 2 Toggle; say "" Toggle; say 2 NewIcon'
+    stub /opt/popup/busctl 'case "$*" in
+    *" State") [ -n "$(cat /tmp/popup-state)" ] && echo "{\"type\":\"i\",\"data\":[$(cat /tmp/popup-state)]}" ;;
+    *AvailableInputMethods*) echo "{\"data\":[[[\"keyboard-us\",\"English\",\"\"],[\"keyboard-ru\",\"Russian\",\"\"]]]}" ;;
+    *kbdLayoutChanged*) for name; do :; done; echo "$name" >>/tmp/popups ;;
+esac'
+    echo 1 >/tmp/popup-state; chmod 666 /tmp/popup-state; home=/home/tester
+    as_tester PATH=/opt/popup:/usr/bin:/bin bash "$home/.local/bin/fcitx5-layout-osd" || true
+    is "$(xargs </tmp/popups)" "Russian English Russian"
+    check "Popup follows a switch without a text field"
+
+}
+
+part_session() {
+    local first addon=/usr/share/fcitx5/addon/punto.conf enabled
     # --- the end of a run in a session
     new_home /home/tester/session
     new_session running
     run "$session" XDG_SESSION_TYPE=wayland; exits 0
-    says "Fcitx5 is running"; says "Left Ctrl+Shift"; says "Super+Space"; says_not "log in again"
+    says "Fcitx5 is running"; says "Left Ctrl+Left Shift"; says "Super+Space"; says everywhere; says_not "log in again"; says_not Hyprland
     says "run this script again, or log out and log in"
     before 'iconChanged int32:0 flags:yes' "--key InputMethod $std"
     want test -e /tmp/session/fcitx5
@@ -613,7 +964,6 @@ EOF
     check "No login is asked for when Fcitx5 runs"
 
     # --- Punto is installed
-    local addon=/usr/share/fcitx5/addon/punto.conf enabled
     for enabled in true false; do
         ready_home known
         touch "$addon"; new_session running; /opt/session/addons "$enabled"
@@ -654,15 +1004,10 @@ EOF
     check "Interrupted reload leaves Fcitx5 selected"
     rm "$addon"
 
-    # --- kwinrc without the group, and an entry the user chose
-    new_home /home/tester/nogroup
-    printf '[Compositing]\nEnabled=true\n' | put_file "$home/.config/kwinrc"
-    run; exits 0; is "$(im)" "$std"
-    new_home /home/tester/entry
-    printf '[Wayland]\nInputMethod=/home/tester/My-FCITX5-wrapper.desktop\n' | put_file "$home/.config/kwinrc"
-    run; exits 0; is "$(im)" /home/tester/My-FCITX5-wrapper.desktop
-    check "Selected Fcitx5 entry is kept"
+}
 
+part_interrupted() {
+    local first run_command
     # --- warnings
     home=/home/tester
     run XDG_SESSION_TYPE=wayland GTK_IM_MODULE=fcitx; exits 0; says GTK_IM_MODULE; says_not QT_IM_MODULE
@@ -723,8 +1068,6 @@ EOF
     (cd / && sudo -u tester "${run_command[@]}" 2>/dev/null </dev/null | sed '/Stopping Fcitx5/q' >/tmp/out) || true
     selected_after "a closed output"
     check "Interrupted run leaves Fcitx5 selected"
-
-    exit "$failed"
 }
 
 # --------------------------------------------------------------------------------------------------------------------------

@@ -61,7 +61,7 @@ Then log out and in again, or run the setup script of the next section: in a Way
 
 > [!IMPORTANT]
 > **Prefer to set up Fcitx5 by hand, or something does not work? Read the illustrated guide:
-> [fcitx5-setup-kde.pdf](setup/fcitx5-setup-kde.pdf)** (PDF, 15 pages, in Russian). It shows every step in the windows of KDE and Fcitx5 for all six
+> [fcitx5-setup-kde.pdf](setup/fcitx5-setup-kde.pdf)** (PDF, in Russian). It shows every step in the windows of KDE and Fcitx5 for all six
 > distributions, and what each common problem looks like and how to repair it.
 
 A script from the folder [setup](setup) sets up Fcitx5 for Punto. You can run it before or after you install Punto. Take the one for
@@ -90,9 +90,10 @@ Programs that were open during the run may need a restart. The script
 - installs Fcitx5 with the package manager of the distribution (only this step asks for `sudo`);
 - selects Fcitx5 as the virtual keyboard of Plasma and puts the US and Russian layouts into one group; Fcitx5 switches the layouts
   from now on, so English (US) stays as the only layout in the KDE settings;
-- removes what KDE itself uses to switch layouts, the options such as "Ctrl+Shift" and the shortcuts you had changed, and names what it
-  removed;
-- sets **Left Ctrl+Left Shift** (in either order) and **Super+Space** to switch the layout, one layout for all windows;
+- turns off everything with which KDE itself switches layouts, the options such as "Ctrl+Shift", also when they are set for the whole system, and all shortcuts of its layout
+  switcher (Meta+Alt+K and Meta+Alt+L too), and names what it removed. It changes nothing outside your home folder for this;
+- sets **Left Ctrl+Left Shift** (in either order) and **Super+Space** to switch the layout, one layout for all windows. They are a KDE shortcut, "Switch the layout of Fcitx5", so they
+  work everywhere in the Plasma session, also on the desktop and right after the login. Keys that you gave to another KDE action stay there, and the script says so;
 - shows a flag in the tray, and the layout name in the screen centre when the layout changes;
 - starts Fcitx5 again and starts the tray program of Punto when Punto is installed but not loaded yet.
 
@@ -100,6 +101,18 @@ Files that have to change are copied to `~/.config/fcitx5-setup-backup-<date>-<t
 second run changes nothing when everything is in place. The scripts do not install Punto, do not upgrade the system (on Arch and
 Manjaro run `sudo pacman -Syu` first when the packages cannot be installed) and refuse other distributions, also derived ones.
 Input methods and hotkeys that you had set in Fcitx5 are replaced; the old settings are in the backup.
+
+**You used an older version of the script?** Its hotkeys worked in text fields only. Download the new one and run it once: it moves the hotkeys to KDE and keeps everything else.
+
+What to know about the hotkeys:
+
+- They act when the keys are released, and there is no time limit for holding them.
+- On Wayland the key pressed second has to be a left one. After the first run this begins with the next login; until then the right keys switch too. In an X11 session both sides always switch. More in
+  [Troubleshooting](#troubleshooting).
+- In an X11 session the flag in the tray stays as it is while the desktop itself has the focus, although the layout does switch.
+- They do not work on the lock screen and the login screen.
+- The scripts for KDE and for [Hyprland](#hyprland) write the same hotkeys of Fcitx5, so for one user the last run wins: after the one for Hyprland a press in Plasma switches twice, after the
+  one for KDE Hyprland has no hotkey. Run the one for the desktop you use.
 
 On Debian two things are different:
 
@@ -120,48 +133,95 @@ On Debian two things are different:
 A run of the current script repairs these problems, also those that its first version left behind. The same repairs **with pictures** are in section 10 of the
 [illustrated guide](setup/fcitx5-setup-kde.pdf) (PDF, in Russian). By hand:
 
-**Left Ctrl+Shift does not switch the layout.** Either Fcitx5 has another hotkey (the first version of the script set only Super+Space
-and Ctrl+Space), or the KDE keyboard settings still have a switch option such as "Ctrl+Shift": then Fcitx5 never sees the second key, even
-when KDE has only one layout. Fcitx5 also ignores the keys when they are held longer than its time limit, 250 ms by default.
+**Left Ctrl+Shift does not switch the layout.** On KDE the keys belong to a shortcut of KDE that tells Fcitx5 to switch. Three things can be wrong: an older
+version of the script set up the system (the keys then work in text fields only), another KDE action has the keys, or a switch option such as "Ctrl+Shift" is
+still on and keeps the second key from everybody, even when KDE has only one layout. Running the current script repairs the first and the last, and names the action in the
+second case. By hand, in this order:
 
-- In windows: **System Settings → Keyboard → Configure Switching…**, under **Legacy Shortcuts** clear **Change layout**, **Apply**. Then start
-  the program **Fcitx 5 Configuration** and open its **Global Options**: click the button of **Toggle Input Method** and press Left Ctrl, then
-  Left Shift; add a second entry with **+** and press them in the other order; remove Left Shift from **Temporarily Toggle Input Method**; set
-  the time limit for modifier key shortcuts to 600; **Apply**. On Debian the first is named **Trigger Input Method**, the second **Temporally switch between
-  first and current Input Method**.
-- By command. The first line shows the KDE options: when there are others than those with `grp:`, write them into the second line.
+- In windows:
+  1. **System Settings → Keyboard → Keyboard → Configure Switching…**: clear both keys under **Shortcuts** and **Change layout** under **Legacy Shortcuts**, **Apply**.
+  2. **System Settings → Keyboard → Shortcuts**. When the list has **Switch the layout of Fcitx5**, choose it and go on with the keys. Otherwise choose **Add New → Command or
+     Script…**, paste this line as the command, give it a name and press **Add**:
+
+     ```text
+     sh -c "busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 Toggle >/dev/null 2>&1 || :"
+     ```
+
+  3. On the right, under **Custom shortcuts**, press **Add…** and then Ctrl+Shift; once more **Add…** and Meta+Space; **Apply**. KDE asks when another action has the keys:
+     **Reassign** takes them from it. In a small window the button can be hidden, so make the window larger.
+  4. Start the program **Fcitx 5 Configuration**, open **Global Options** and remove every key of **Toggle Input Method** and **Enumerate Input Method Forward**, so that both are
+     **Empty**; **Apply**. On Debian the first is named **Trigger Input Method**. Do not skip this step: when Fcitx5 and KDE both have the keys, one press switches twice.
+- By command, in a terminal of the Plasma session. The first two lines show the KDE options of your user and of the system: when there are others than those with `grp:`, write them,
+  separated by commas, between the quotes of the third line, also `punto:second_left`.
 
   ```bash
   kreadconfig6 --file kxkbrc --group Layout --key Options
+  localectl status | grep Options
   kwriteconfig6 --notify --file kxkbrc --group Layout --key Options ""
-  kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 0 Control+Shift_L
-  kwriteconfig6 --file fcitx5/config --group Hotkey/TriggerKeys --key 1 Shift+Control_L
-  kwriteconfig6 --file fcitx5/config --group Hotkey/AltTriggerKeys --key 0 --delete ""
-  kwriteconfig6 --file fcitx5/config --group Hotkey --key AltTriggerKeys ""
-  kwriteconfig6 --file fcitx5/config --group Hotkey --key ModifierOnlyKeyTimeout 600
-  busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig
-  ```
-
-  On Debian also run this: the Plasma of Debian 13 does not notice the changed file by itself.
-
-  ```bash
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key ResetOldOptions true
   dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig
   ```
 
-The keys count when they are released, so a quick Ctrl+Shift+mouse click switches the layout too. Only the side of the key that is pressed
-second counts: Left Ctrl, then the right Shift does not switch.
+  Then ask KDE who has the keys. Two lines that end with `[[]]}` mean that they are free, and a line with `fcitx5-switch-layout.desktop` that our shortcut is there already:
+
+  ```bash
+  shortcuts() { busctl --user --json=short call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel "$@"; }
+  for key in 83886112 268435488; do shortcuts globalShortcutsByKey '(ai)(i)' 4 $key 0 0 0 0; done
+  ```
+
+  Any other name is the action that has Ctrl+Shift (first line) or Meta+Space (second line). Free the keys in **System Settings → Keyboard → Shortcuts** before you go on, because KDE may give
+  them to both actions without a warning. Then make the shortcut. The last command takes the keys from Fcitx5 only when KDE has accepted both:
+
+  ```bash
+  mkdir -p ~/.local/share/kglobalaccel
+  cat > ~/.local/share/kglobalaccel/fcitx5-switch-layout.desktop <<'EOF'
+  [Desktop Entry]
+  Type=Application
+  Name=Switch the layout of Fcitx5
+  Exec=sh -c "busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 Toggle >/dev/null 2>&1 || :"
+  NoDisplay=false
+  StartupNotify=false
+  X-KDE-Shortcuts=Ctrl+Shift,Meta+Space
+  EOF
+  shortcuts doRegister as 4 fcitx5-switch-layout.desktop _launch "Switch the layout of Fcitx5" "Switch the layout of Fcitx5"
+  shortcuts setShortcutKeys 'asa(ai)u' 4 fcitx5-switch-layout.desktop _launch x x 2 4 83886112 0 0 0 4 268435488 0 0 0 6 |
+    grep '83886112.*268435488' && {
+      for list in TriggerKeys EnumerateForwardKeys; do
+        for key in 0 1 2 3; do kwriteconfig6 --file fcitx5/config --group Hotkey/$list --key $key --delete ""; done
+        kwriteconfig6 --file fcitx5/config --group Hotkey --key $list ""
+      done
+      busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 ReloadConfig
+    }
+  ```
+
+  When the last command prints nothing, KDE did not accept the keys and Fcitx5 keeps its own: use the steps in windows.
+
+**The right Ctrl and Shift switch the layout too, or you want them to.** KDE does not tell the left keys from the right ones. In a Wayland session a small keyboard option, `punto:second_left`, keeps
+a right key from switching when it is pressed second; the right keys work as usual for everything else. It acts from the login after the first run of the script. A right key that is held
+*before* the left one still counts. In an X11 session the option does nothing and both sides switch. The script leaves it out when an option of yours gives the right Ctrl or Shift another function, and says so.
+To let the right keys switch on Wayland too, remove what the script added, then log out and in:
+
+- `punto:second_left` from the line `Options=` in `~/.config/kxkbrc`;
+- the lines from `// >>> fcitx5-setup` to `// <<< fcitx5-setup` in `~/.config/xkb/rules/evdev`; delete the file when only `! include %S/evdev` is left;
+- the file `~/.config/xkb/symbols/punto`.
+
+The next run of the script adds it again.
 
 **The layout switches twice, or Russian letters appear while the tray shows the US flag.** KDE still has two layouts and a switch of its own,
 so KDE and Fcitx5 both switch.
 
+The same happens when Fcitx5 still has hotkeys of its own beside the shortcut of KDE, for example after the script for Hyprland: run the script for KDE again, or do step 4 above.
+
 - In windows: **System Settings → Keyboard**, in the list **Layouts** remove Russian, so that only English (US) is left; under **Configure
-  Switching…** clear **Change layout** in both groups, **Shortcuts** and **Legacy Shortcuts**; **Apply**.
+  Switching…** clear both keys under **Shortcuts** and **Change layout** under **Legacy Shortcuts**; **Apply**.
 - By command (for the options see above):
 
   ```bash
   kwriteconfig6 --notify --file kxkbrc --group Layout --key LayoutList us
-  busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" \
-    4 "KDE Keyboard Layout Switcher" "Switch to Next Keyboard Layout" "Keyboard Layout Switcher" "Switch to Next Keyboard Layout" 0
+  for name in "Switch to Next Keyboard Layout" "Switch to Last-Used Keyboard Layout"; do
+    busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" \
+      4 "KDE Keyboard Layout Switcher" "$name" "Keyboard Layout Switcher" "$name" 0
+  done
   ```
 
   On Debian also run `dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig` after them.

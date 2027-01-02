@@ -9,6 +9,11 @@
 #   tools/live/kde-setup.sh DISTRO byhand VARIANT [folder]  a system where KDE switches layouts: US and Russian with the option
 #                                                 ctrl_shift, lctrl_lshift or alt_shift, or with shortcuts (shortcut). "folder" makes an
 #                                                 icon folder of another program and starts plasmashell again, so Plasma misses new icons
+#   tools/live/kde-setup.sh DISTRO byhand system [OPTIONS]  keyboard options for the whole system, grp:ctrl_shift_toggle,compose:ralt without
+#                                                 OPTIONS; log in after it
+#   tools/live/kde-setup.sh DISTRO byhand taken [CODE]  give Ctrl+Shift to the overview of KWin, under the code 0x05000020 or the given one;
+#                                                 check with "check state programs taken"
+#   tools/live/kde-setup.sh DISTRO nosession [FILE]  stop the login manager, run the script (or FILE) without a session, then log in
 #   tools/live/kde-setup.sh DISTRO setup [FILE]   copy the script (or FILE) there and run it in the session, as a user does it
 #   tools/live/kde-setup.sh DISTRO again [punto]  run it a second time: the same Fcitx5 process, no new backup folder; with "punto", after
 #                                                 the packages were installed: a new Fcitx5 process, no new backup folder
@@ -68,6 +73,21 @@ case $command in
         case ${1:-} in
             ctrl_shift | lctrl_lshift | alt_shift) options=compose:ralt,grp:${1}_toggle ;;
             shortcut) options=compose:ralt ;;
+            system)
+                on_vm "options=${2:-grp:ctrl_shift_toggle,compose:ralt}"'
+if [ -e /etc/default/keyboard ]; then sudo sed -i "s/^XKBOPTIONS=.*/XKBOPTIONS=\"$options\"/" /etc/default/keyboard; fi
+[ -e /etc/default/keyboard ] || sudo localectl set-x11-keymap us pc105 "" "$options"
+sudo systemctl restart systemd-localed; localectl status'
+                exit
+                ;;
+            taken)
+                on_vm "$in_session
+code=$((${2:-0x05000020}))"'
+busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys "asa(ai)" 4 kwin Overview KWin \
+    "Toggle Overview" 1 4 "$code" 0 0 0; sleep 2
+grep "^Overview=" ~/.config/kglobalshortcutsrc'
+                exit
+                ;;
             *) usage ;;
         esac
         [ "${2:-}" != folder ] || on_vm "$in_session"'
@@ -90,7 +110,7 @@ if [ "$variant" = shortcut ]; then
     russian="Switch keyboard layout to Russian"
     busctl --user --auto-start=no call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel doRegister as 4 "$switcher" "$russian" \
         "Keyboard Layout Switcher" "$russian"
-    keys "Switch to Next Keyboard Layout" $((0x06000000)); keys "$russian" $((0x18000039))      # Ctrl+Shift, Meta+Alt+9
+    keys "Switch to Next Keyboard Layout" $((0x05000020)); keys "$russian" $((0x18000039))      # Ctrl+Shift, Meta+Alt+9
     layout LayoutList us; layout LayoutList us,ru; sleep 2
 fi
 echo "KWin: $(busctl --user --auto-start=no --json=short call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList)"
@@ -101,6 +121,15 @@ grep -A 6 -F "[$switcher]" ~/.config/kglobalshortcutsrc'
         on_vm "cat >$script" <"${1:-$local_script}"
         on_vm "$in_session
 bash $script"
+        ;;
+    nosession)
+        on_vm "cat >$script" <"${1:-$local_script}"
+        # The user manager ends with the last session, so the session variables are really gone.
+        on_vm 'sudo systemctl stop display-manager; for _ in $(seq 40); do pgrep -u "$(id -u)" -x "plasmashell|kwin_wayland" >/dev/null || break; sleep 0.5; done
+pgrep -u "$(id -u)" -ax "plasmashell|kwin_wayland|fcitx5" && { echo "the session did not end" >&2; exit 1; }
+env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE bash '"$script"'; result=$?
+sudo systemctl start display-manager
+for _ in $(seq 120); do pgrep -u "$(id -u)" -x plasmashell >/dev/null && break; sleep 0.5; done; sleep 8; exit $result'
         ;;
     again)
         on_vm "$in_session

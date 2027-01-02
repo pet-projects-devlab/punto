@@ -2,15 +2,22 @@
 # What it does:
 #   - installs Fcitx5, its Qt and GTK support and its settings window (asks for sudo, only for this step);
 #   - selects Fcitx5 as the input method of KWin (System Settings -> Keyboard -> Virtual Keyboard);
-#   - leaves English (US) as the only KDE keyboard layout, and removes the keyboard options and changed shortcuts with which KDE
-#     switches layouts: Fcitx5 switches them from now on;
+#   - leaves English (US) as the only KDE keyboard layout, and removes everything with which KDE itself switches layouts: the keyboard
+#     options, also those set for the whole system, and all shortcuts of its layout switcher. Files outside your home folder stay;
 #   - makes one Fcitx5 group with keyboard-us (first) and keyboard-ru;
-#   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space, and clears the hotkeys that switch groups and the
-#     one on Left Shift alone;
+#   - sets the hotkeys Left Ctrl+Left Shift (in either order) and Super+Space as a global shortcut of KDE that tells Fcitx5 to switch,
+#     so they work everywhere in the Plasma session, and clears the hotkeys of Fcitx5 itself. Keys that another KDE action has stay there;
+#   - adds a small keyboard option to ~/.config/xkb, so that on Wayland the right Ctrl and Shift do not switch when they are pressed
+#     second. In an X11 session they do;
 #   - uses one layout for all windows, without a popup near the input field;
 #   - shows US/RU flags in the tray, and the layout name in the screen centre when the layout changes;
 #   - when Punto is installed and the running Fcitx5 has not loaded it, starts Fcitx5 again and starts the tray program of Punto.
 # A new login is needed only when Fcitx5 does not run at the end, for example outside a Wayland session; the script says so.
+#
+# The hotkeys are in System Settings -> Keyboard -> Shortcuts under "Switch the layout of Fcitx5". To remove them, clear the keys there and
+# delete ~/.local/share/kglobalaccel/fcitx5-switch-layout.desktop; then give Fcitx5 hotkeys of its own in its settings window.
+# The scripts for Hyprland write the same Fcitx5 settings with hotkeys of Fcitx5. When you use both desktops, the last run wins: after the
+# one for Hyprland a press in Plasma switches twice, after this one Hyprland has no hotkey. Run the one for the desktop you use.
 #
 # Run it as your normal user inside the Plasma session (not as root, not with sudo):
 #   bash fcitx5-setup-<your distribution>.sh
@@ -26,10 +33,28 @@ readonly STD_ENTRY=/usr/share/applications/org.fcitx.Fcitx5.desktop
 readonly DOWNLOADS=https://github.com/pet-projects-devlab/punto/releases
 readonly PUNTO_ADDON=/usr/share/fcitx5/addon/punto.conf
 
+#{hyprland
 # The hotkeys that switch the layout. Fcitx5 names a hotkey of modifiers by the key pressed last, hence one entry for each order.
 readonly TRIGGER_KEYS=(Control+Shift_L Shift+Control_L)
 readonly FORWARD_KEYS=(Super+space)
 readonly HOTKEY_NAMES="Left Ctrl+Shift or Super+Space"
+#}hyprland
+#{kde
+# The hotkeys belong to a shortcut of KDE. Fcitx5 has them only when KDE does not take them: with both, one press switches twice. Fcitx5
+# names a hotkey of modifiers by the key pressed last, hence one entry for each order.
+readonly KEPT_TRIGGER_KEYS=(Control+Shift_L Shift+Control_L)
+readonly KEPT_FORWARD_KEYS=(Super+space)
+TRIGGER_KEYS=()
+FORWARD_KEYS=()
+
+# The two combinations: name, text in the files of KDE, and the codes of Qt under which a shortcut may hold it. The first code is the one to
+# register: Plasma 6.3 and 6.6 cannot read back the other one of Ctrl+Shift after a new login.
+readonly KEY_NAMES=("Left Ctrl+Left Shift" "Super+Space")
+readonly KEY_TEXTS=(Ctrl+Shift Meta+Space)
+readonly KEY_CODES=("$((0x05000020)) $((0x06000000))" "$((0x10000020))")
+readonly SHORTCUT=fcitx5-switch-layout.desktop
+readonly SHORTCUT_NAME="Switch the layout of Fcitx5"
+#}kde
 
 step() { printf '\n==> %s\n' "$*"; }
 warn() { printf 'Warning: %s\n' "$*" >&2; }
@@ -98,6 +123,20 @@ backup() { # file
     cp -pL "$1" "$copy"
 }
 
+#{kde
+# KDE rewrites some files with the same content in the end. Their copies are of no use.
+tidy_backup() {
+    local copy original
+    [ -d "$BACKUP" ] || return 0
+    while IFS= read -r -d '' copy; do
+        original=${copy#"$BACKUP"/}
+        case $original in outside-home/*) original=/${original#outside-home/} ;; *) original=$HOME/$original ;; esac
+        ! cmp -s "$copy" "$original" || rm -f "$copy"
+    done < <(find "$BACKUP" -type f -print0)
+    find "$BACKUP" -depth -type d -empty -delete
+}
+
+#}kde
 # The wanted files are collected first and written only when they differ.
 FILES=()
 wanted_file() { # target; the content comes from the standard input
@@ -187,33 +226,150 @@ readonly KDE_LAYOUT=(Use=true LayoutList=us VariantList= DisplayNames=)
 
 layout_value() { setting kxkbrc Layout "$1"; }
 
-# An option such as grp:ctrl_shift_toggle keeps the second key from Fcitx5, even with a single KDE layout.
-layout_options() { layout_value Options | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d'; }
-switch_options() { layout_options | sed -n '/^grp:/p' | paste -sd, -; }
-other_options() { layout_options | sed '/^grp:/d' | paste -sd, -; }
+option_list() { tr ',' '\n' <<<"$1" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d'; }   # one option in each line
+user_options() { option_list "$(layout_value Options)"; }
+
+# The options for the whole system, from /etc. KWin uses them, and not those of the user, until ResetOldOptions is true.
+system_options() {
+    local options=${XKB_DEFAULT_OPTIONS:-}
+    [ -n "$options" ] || options=$(systemctl --user show-environment 2>/dev/null | sed -n "s/^XKB_DEFAULT_OPTIONS=//p" | sed "s/^\\$'\\(.*\\)'\$/\\1/")
+    [ -n "$options" ] || options=$(LC_ALL=C localectl status 2>/dev/null | sed -n 's/^ *X11 Options: *//p')
+    option_list "$options"
+}
+system_options_act() { [ "$(layout_value ResetOldOptions)" != true ]; }
+
+# An option such as grp:ctrl_shift_toggle keeps the second key from the hotkeys, even with a single KDE layout.
+switch_options() {
+    user_options | sed -n '/^grp:/p'
+    ! system_options_act || system_options | sed -n '/^grp:/s/$/ (set for the whole system)/p'
+}
+# What stays: the options that act now or are in the settings of the user.
+other_options() {
+    { ! system_options_act || system_options; user_options; } | sed "/^grp:/d; /^$LEFT_OPTION\$/d" | awk '!seen[$0]++'
+}
+# An option that gives the right Ctrl or Shift another function; lv3:switch and altwin:ctrl_alt_win do it too. Ours would undo it.
+right_key_option() { other_options | grep -m 1 -E '^shift:|rctrl|rctl|rshift|^lv3:switch$|^altwin:ctrl_alt_win$' || true; }
+
+takes_over_options() { # must the settings of the user replace those of the system?
+    system_options_act && { left_option_wanted || system_options | grep '^grp:' >/dev/null; }
+}
+new_options() { # for the settings of the user
+    if system_options_act && ! takes_over_options; then
+        user_options | sed "/^grp:/d; /^$LEFT_OPTION\$/d"
+    else
+        other_options
+        ! left_option_wanted || echo "$LEFT_OPTION"
+    fi
+}
+options_differ() { takes_over_options || [ "$(user_options)" != "$(new_options)" ]; }
 
 layout_differs() {
     local pair
     for pair in "${KDE_LAYOUT[@]}"; do
         [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] || return 0
     done
-    [ -n "$(switch_options)" ]
+    options_differ
 }
 
 write_layout() {
-    local pair removed
+    local pair removed options reset
     layout_differs || return 0
     backup "$CFG/kxkbrc"
     for pair in "${KDE_LAYOUT[@]}"; do
         [ "$(layout_value "${pair%%=*}")" = "${pair#*=}" ] || write_setting kxkbrc Layout "${pair%%=*}" "${pair#*=}"
     done
-    removed=$(switch_options)
-    if [ -n "$removed" ]; then
-        write_setting kxkbrc Layout Options "$(other_options)"
-        echo "Removed from the KDE keyboard settings: ${removed//,/, }"
+    if options_differ; then
+        removed=$(switch_options)
+        options=$(new_options | paste -sd, -)
+        takes_over_options && reset=true || reset=false
+        write_setting kxkbrc Layout Options "$options"
+        ! "$reset" || write_setting kxkbrc Layout ResetOldOptions true
+        [ -z "$removed" ] || echo "Removed from the KDE keyboard settings: $(paste -sd, - <<<"$removed" | sed 's/,/, /g')"
     fi
-    # KWin 6.3 does not watch the file, it listens only to this signal.
-    dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig 2>/dev/null || true
+    reload_layout
+}
+# KWin 6.3 does not watch the file, it listens only to this signal.
+reload_layout() { dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig 2>/dev/null || true; }
+
+# ------------------------------------------------------------------------------------------- only the left keys, on Wayland
+# KDE does not tell the left Ctrl and Shift from the right ones. This option of the keyboard map takes the name from a right key that is
+# pressed while the other modifier is held; KWin does not count a key without a name. Alone it keeps its name, and it always works as
+# Ctrl or Shift. The X server does not read the folder, so in an X11 session both sides switch.
+
+readonly LEFT_OPTION=punto:second_left
+readonly BLOCK_START='// >>> fcitx5-setup: only the left Ctrl and Shift switch the layout'
+readonly BLOCK_END='// <<< fcitx5-setup'
+LEFT_REFUSED=false      # KWin could not build the map with it
+XKB_CREATED=false       # this run made the folder
+
+left_option_wanted() { ! "$LEFT_REFUSED" && [ -z "$(right_key_option)" ]; }
+
+left_symbols() {
+    cat <<'EOF'
+// Made by fcitx5-setup, see ../rules/evdev
+partial modifier_keys
+xkb_symbols "second_left" {
+  replace key <RTSH> { type[Group1]="PC_CONTROL_LEVEL2", symbols[Group1]=[ Shift_R, VoidSymbol ], actions[Group1]=[ SetMods(modifiers=Shift), SetMods(modifiers=Shift) ] };
+  replace key <RCTL> { type[Group1]="TWO_LEVEL", symbols[Group1]=[ Control_R, VoidSymbol ], actions[Group1]=[ SetMods(modifiers=Control), SetMods(modifiers=Control) ] };
+};
+EOF
+}
+rules_without_block() {
+    [ -e "$XKB/rules/evdev" ] || return 0
+    awk -v start="$BLOCK_START" -v end="$BLOCK_END" '$0 == start { skip = 1 } !skip; $0 == end { skip = 0 }' "$XKB/rules/evdev"
+}
+left_rules() {
+    local own
+    own=$(rules_without_block)
+    printf '%s\n' "${own:-! include %S/evdev}" "$BLOCK_START" '! option = symbols' "  $LEFT_OPTION = +punto(second_left)" "$BLOCK_END"
+}
+left_files_differ() {
+    left_option_wanted || return 1
+    ! left_symbols | cmp -s - "$XKB/symbols/punto" || ! left_rules | cmp -s - "$XKB/rules/evdev"
+}
+write_left_files() {
+    local text
+    left_files_differ || return 0
+    [ -d "$XKB" ] || XKB_CREATED=true
+    backup "$XKB/symbols/punto"
+    backup "$XKB/rules/evdev"
+    mkdir -p "$XKB/symbols" "$XKB/rules"
+    left_symbols >"$XKB/symbols/punto"
+    text=$(left_rules)
+    printf '%s\n' "$text" >"$XKB/rules/evdev"
+}
+remove_left_files() {
+    local own
+    own=$(rules_without_block)
+    rm -f "$XKB/symbols/punto"
+    if [ -z "$own" ] || [ "$own" = '! include %S/evdev' ]; then rm -f "$XKB/rules/evdev"; else printf '%s\n' "$own" >"$XKB/rules/evdev"; fi
+    rmdir "$XKB/symbols" "$XKB/rules" "$XKB" 2>/dev/null || true
+}
+
+# KWin looks for the folder only when it starts.
+folder_is_new() {
+    local born pid
+    born=$(stat -c %W "$XKB" 2>/dev/null) || return 1
+    [[ $born =~ ^[1-9][0-9]*$ ]] || { "$XKB_CREATED"; return; }
+    pid=$(pgrep -u "$(id -u)" -o -x kwin_wayland) || return 1
+    [ "$born" -ge $(($(date +%s) - $(ps -o etimes= -p "$pid"))) ]
+}
+# What KWin wrote about the keyboard map since the settings were changed.
+keyboard_log_says() { # text
+    local changed
+    changed=$(stat -c %Y "$CFG/kxkbrc" 2>/dev/null) || return 1
+    journalctl --user --since "@$changed" -o cat 2>/dev/null | grep -F "$1" >/dev/null
+}
+# A map that cannot be built costs the user all keyboard options, so ours goes away again.
+check_left_keys() {
+    left_option_wanted && kwin_runs || return 0
+    keyboard_log_says 'Could not create xkb keymap from configuration' || return 0
+    backup "$CFG/kxkbrc"
+    backup "$XKB/rules/evdev"
+    LEFT_REFUSED=true
+    remove_left_files
+    write_setting kxkbrc Layout Options "$(other_options | paste -sd, -)"
+    reload_layout
 }
 
 # The shortcuts of the KDE layout switcher: next layout, last used layout and one for each layout, whose names are translated.
@@ -227,32 +383,42 @@ shortcut_names() {
         inside && /=/ && !/^_k_friendly_name=/ { sub(/=.*/, ""); print }' "$CFG/kglobalshortcutsrc"
 }
 
-changed_keys() { # name: prints the keys when the user changed them; fails for the default and for no keys
-    [[ "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]] || return 1
-    case ${BASH_REMATCH[1]} in '' | none | "${BASH_REMATCH[3]}") return 1 ;; esac
-    printf '%s' "${BASH_REMATCH[1]}"
+# The two that every Plasma has; an entry that is not in the file has its default keys.
+readonly NEXT_LAYOUT='Switch to Next Keyboard Layout' LAST_LAYOUT='Switch to Last-Used Keyboard Layout'
+switcher_names() { { shortcut_names; printf '%s\n' "$NEXT_LAYOUT" "$LAST_LAYOUT"; } | awk '!seen[$0]++'; }
+default_keys() { case $1 in "$NEXT_LAYOUT") echo 'Meta+Alt+K' ;; "$LAST_LAYOUT") echo 'Meta+Alt+L' ;; esac; }
+
+keys_of() { # name: prints its keys; fails when it has none
+    local keys
+    if [[ "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]]; then keys=${BASH_REMATCH[1]}; else keys=$(default_keys "$1"); fi
+    case $keys in '' | none) return 1 ;; esac
+    printf '%s' "$keys"
 }
-shortcut_unchanged() { ! changed_keys "$1" >/dev/null; }
+has_no_keys() { ! keys_of "$1" >/dev/null; }
 
 shortcuts_differ() {
     local name names
-    mapfile -t names < <(shortcut_names)
+    mapfile -t names < <(switcher_names)
     for name in "${names[@]}"; do
-        shortcut_unchanged "$name" || return 0
+        has_no_keys "$name" || return 0
     done
     return 1
 }
 
+accel() { # method, signature, arguments: a call of the shortcut service
+    busctl --user --auto-start=no --timeout=3 --json=short call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel "$@" 2>/dev/null
+}
+
 # KWin holds the shortcuts in memory and writes the file, so the shortcut service has to change them.
 clear_over_bus() { # name
-    busctl --user --auto-start=no --timeout=3 call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel setForeignShortcutKeys 'asa(ai)' \
-        4 "$SWITCHER" "$1" 'Keyboard Layout Switcher' "$1" 0 >/dev/null 2>&1 &&
-        wait_for 3 shortcut_unchanged "$1"
+    accel setForeignShortcutKeys 'asa(ai)' 4 "$SWITCHER" "$1" 'Keyboard Layout Switcher' "$1" 0 >/dev/null && wait_for 3 has_no_keys "$1"
 }
 
 clear_in_file() { # name
-    [[ "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]] || return 0
-    kwriteconfig6 --file kglobalshortcutsrc --group "$SWITCHER" --key "$1" "none,${BASH_REMATCH[3]}${BASH_REMATCH[5]}" || true
+    local rest
+    rest="$(default_keys "$1"),$1"
+    [[ ! "$(setting kglobalshortcutsrc "$SWITCHER" "$1")" =~ $SHORTCUT_ENTRY ]] || rest=${BASH_REMATCH[3]}${BASH_REMATCH[5]}
+    kwriteconfig6 --file kglobalshortcutsrc --group "$SWITCHER" --key "$1" "none,$rest" || true
 }
 
 # The keys as a person writes them. A shortcut of modifiers alone has a "+" at its end.
@@ -260,18 +426,216 @@ readable_keys() { sed -E 's/\\,/,/g; s/([A-Za-z])\+(\t|$)/\1\2/g; s/\t/, /g' <<<
 
 clear_shortcuts() {
     local name names keys
-    mapfile -t names < <(shortcut_names)
+    mapfile -t names < <(switcher_names)
     for name in "${names[@]}"; do
-        keys=$(changed_keys "$name") || continue
-        backup "$CFG/kglobalshortcutsrc"
+        keys=$(keys_of "$name") || continue
         clear_over_bus "$name" || clear_in_file "$name"
         keys=$(readable_keys "$keys")
-        if shortcut_unchanged "$name"; then
+        if has_no_keys "$name"; then
             echo "Removed the KDE shortcut \"$name\": $keys"
         else
             warn "the KDE shortcut \"$name\" ($keys) was not removed. Clear it in System Settings -> Keyboard."
         fi
     done
+}
+
+# ------------------------------------------------------------------------------------------------- the hotkeys as a KDE shortcut
+
+GIVEN=()            # the combinations (0 and 1) that the shortcut gets
+TAKEN=()            # sentences about combinations that another action has
+KEPT=               # why Fcitx5 keeps its own hotkeys, when it does
+REGISTERED=false    # this run gave the keys to KDE
+
+in_plasma() { kwin_runs || pgrep -u "$(id -u)" -x plasmashell >/dev/null; }
+service_answers() { accel globalShortcutsByKey '(ai)(i)' 4 "${KEY_CODES[1]}" 0 0 0 0 >/dev/null; }
+
+# Who has a combination, apart from the layout switcher of KDE, as lines "action<TAB>its name<TAB>component<TAB>its name".
+key_owners() { # 0 or 1
+    local code string='"([^"\\]|\\.)*"'
+    if in_plasma; then
+        for code in ${KEY_CODES[$1]}; do
+            accel globalShortcutsByKey '(ai)(i)' 4 "$code" 0 0 0 0 | grep -oE "\\[$string,$string,$string,$string,$string,$string," |
+                sed -E 's/^\["//; s/","/\t/g; s/",$//; s/\\"/"/g' | cut -f 1-4 || true
+        done
+    elif [ -e "$CFG/kglobalshortcutsrc" ]; then
+        # An entry of a program is "keys,default keys,name"; under [services] it holds only the keys.
+        awk -v wanted="${KEY_TEXTS[$1]}" '
+            /^\[/ { part = substr($0, 2, length($0) - 2); service = sub(/^services\]\[/, "", part); next }
+            /^_k_friendly_name=/ || !index($0, "=") { next }
+            { action = $0; sub(/=.*/, "", action); value = substr($0, length(action) + 2); name = part; keys = value
+              if (!service) { name = value; sub(/^([^\\,]|\\.)*,([^\\,]|\\.)*,?/, "", name); sub(/,.*/, "", keys) }
+              count = split(keys, list, /\\t/)
+              for (i = 1; i <= count; i++) { key = list[i]; if (key ~ /[A-Za-z]\+$/) sub(/\+$/, "", key)
+                  if (key == wanted) printf "%s\t%s\t%s\t%s\n", action, (name == "" ? action : name), part, part } }' "$CFG/kglobalshortcutsrc"
+    fi | awk -F '\t' -v OFS='\t' -v switcher="$SWITCHER" '$2 == "" { $2 = $1 } $4 == "" { $4 = $3 } $3 != switcher && !seen[$1 "\t" $3]++'
+}
+owns_key() { key_owners "$1" | cut -f 3 | grep -qxF "$SHORTCUT"; }      # 0 or 1: is it ours?
+foreign_owner() { key_owners "$1" | awk -F '\t' -v own="$SHORTCUT" '$3 != own' | head -n 1; }
+
+service_file() { # component: its desktop file
+    local folder
+    for folder in "$DATA/kglobalaccel" "$DATA/applications" /usr/share/kglobalaccel /usr/share/applications; do
+        [ ! -f "$folder/$1" ] || { printf '%s' "$folder/$1"; return; }
+    done
+    return 1
+}
+# A shortcut of the user with the same work, for example a command added in System Settings.
+switches_fcitx() { # component
+    local file
+    case $1 in *.desktop) ;; *) return 1 ;; esac
+    file=$(service_file "$1") && grep -qE '^Exec=.*(Controller1[^A-Za-z]+Toggle|fcitx5-remote +-t)' "$file"
+}
+# The action of a service shortcut has no name of its own in the files of KDE.
+service_name() { # component, name when it has no desktop file
+    local file name=
+    ! file=$(service_file "$1") || name=$(sed -n '/^Name=/{s///p;q}' "$file")
+    printf '%s' "${name:-$2}"
+}
+replace_owner() { # action, its name, component, its name
+    if in_plasma; then
+        accel setForeignShortcutKeys 'asa(ai)' 4 "$3" "$1" "$4" "$2" 0 >/dev/null || true
+    else
+        kwriteconfig6 --file kglobalshortcutsrc --group services --group "$3" --key "$1" none || true
+    fi
+    echo "Replaced your shortcut \"$(service_name "$3" "$2")\", which did the same: its keys go to \"$SHORTCUT_NAME\"."
+}
+
+# Which combinations are free for us, without a change. One of a shortcut that does the same counts as free.
+plan_hotkeys() {
+    local i owner action name component program
+    GIVEN=() TAKEN=()
+    for i in "${!KEY_NAMES[@]}"; do
+        owner=$(foreign_owner "$i")
+        IFS=$'\t' read -r action name component program <<<"$owner"
+        if [ -z "$owner" ] || switches_fcitx "$component"; then
+            GIVEN+=("$i")
+        else
+            case $component in *.desktop) name=$(service_name "$component" "$name") ;; *) name="$name ($program)" ;; esac
+            TAKEN+=("${KEY_NAMES[$i]} belongs to another KDE action and stays there: $name.
+  To switch the layout with it, remove it from that action in System Settings -> Keyboard -> Shortcuts, then run this script again.")
+        fi
+    done
+    [ "${#GIVEN[@]}" -gt 0 ] && KEPT= || KEPT="both combinations belong to other KDE actions"
+    fcitx_hotkeys
+}
+# Fcitx5 has hotkeys of its own only when the shortcut has none.
+fcitx_hotkeys() {
+    TRIGGER_KEYS=() FORWARD_KEYS=()
+    [ -n "$KEPT" ] || return 0
+    TRIGGER_KEYS=("${KEPT_TRIGGER_KEYS[@]}") FORWARD_KEYS=("${KEPT_FORWARD_KEYS[@]}")
+}
+
+given_texts() { # separator
+    local i texts=()
+    for i in "${GIVEN[@]}"; do texts+=("${KEY_TEXTS[$i]}"); done
+    (IFS=$1; printf '%s' "${texts[*]}")
+}
+# The command never starts Fcitx5, and it always succeeds: otherwise each press without Fcitx5 would leave a failed unit.
+shortcut_file() {
+    cat <<EOF
+[Desktop Entry]
+Type=Application
+Name=$SHORTCUT_NAME
+Exec=sh -c "busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 Toggle >/dev/null 2>&1 || :"
+NoDisplay=false
+StartupNotify=false
+X-KDE-Shortcuts=$(given_texts ,)
+EOF
+}
+own_entry() { kreadconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch; }
+# Without a session: an entry with other keys wins over the file. None is fine, and the order does not matter.
+own_entry_differs() {
+    local keys
+    keys=$(own_entry | sed -E 's/([A-Za-z])\+(\t|$)/\1\2/g' | tr '\t' '\n' | sort)
+    [ -n "$keys" ] && [ "$keys" != "$(given_texts $'\n' | sort)" ]
+}
+
+hotkeys_differ() {
+    local i
+    if [ "${#GIVEN[@]}" -eq 0 ]; then [ -e "$SHORTCUT_FILE" ]; return; fi
+    # KDE puts a line "#!/usr/bin/env xdg-open" before it.
+    shortcut_file | cmp -s - <(grep -v '^#' "$SHORTCUT_FILE" 2>/dev/null) || return 0
+    if ! in_plasma; then own_entry_differs; return; fi
+    for i in "${!KEY_NAMES[@]}"; do
+        case " ${GIVEN[*]} " in
+            *" $i "*) owns_key "$i" && [ -z "$(foreign_owner "$i")" ] || return 0 ;;
+            *) ! owns_key "$i" || return 0 ;;
+        esac
+    done
+    return 1
+}
+
+confirmed() { # 0 or 1, last moment: does KDE name our shortcut as the only owner?
+    until owns_key "$1" && [ -z "$(foreign_owner "$1")" ]; do
+        [ "$SECONDS" -lt "$2" ] || return 1
+        sleep 0.25
+    done
+}
+register_shortcut() {
+    local i codes=()
+    for i in "${GIVEN[@]}"; do codes+=(4 "${KEY_CODES[$i]%% *}" 0 0 0); done
+    accel doRegister as 4 "$SHORTCUT" _launch "$SHORTCUT_NAME" "$SHORTCUT_NAME" >/dev/null || true
+    # 6: the keys are set now and are not replaced by saved ones
+    accel setShortcutKeys 'asa(ai)u' 4 "$SHORTCUT" _launch "$SHORTCUT_NAME" "$SHORTCUT_NAME" "${#GIVEN[@]}" "${codes[@]}" 6 >/dev/null || true
+}
+write_shortcut_file() {
+    mkdir -p "$(dirname "$SHORTCUT_FILE")"
+    shortcut_file >"$SHORTCUT_FILE"
+}
+
+take_back_hotkeys() {
+    if in_plasma; then
+        accel setForeignShortcutKeys 'asa(ai)' 4 "$SHORTCUT" _launch "$SHORTCUT_NAME" "$SHORTCUT_NAME" 0 >/dev/null || true
+        accel unregister ss "$SHORTCUT" _launch >/dev/null || true
+    fi
+    rm -f "$SHORTCUT_FILE"
+    kwriteconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch --delete '' 2>/dev/null || true
+    REGISTERED=false
+}
+
+# Gives the combinations to KDE. Only when KDE confirms at least one, or without a session, Fcitx5 loses its own.
+set_hotkeys() {
+    local i owner end fields good=()
+    plan_hotkeys        # once more: the layout switcher has no keys now
+    hotkeys_differ || return 0
+    backup "$SHORTCUT_FILE"
+    if [ -n "$KEPT" ]; then take_back_hotkeys; return; fi
+    if in_plasma && ! service_answers; then
+        KEPT="the shortcut service of KDE does not answer"
+    else
+        for i in "${GIVEN[@]}"; do
+            while owner=$(foreign_owner "$i"); [ -n "$owner" ]; do
+                IFS=$'\t' read -ra fields <<<"$owner"
+                replace_owner "${fields[@]}"
+                [ "$(foreign_owner "$i")" != "$owner" ] || break
+            done
+        done
+        REGISTERED=true
+        write_shortcut_file
+        if in_plasma; then
+            register_shortcut
+            end=$((SECONDS + 4))
+            for i in "${GIVEN[@]}"; do ! confirmed "$i" "$end" || good+=("$i"); done
+            [ "${#good[@]}" -gt 0 ] || KEPT="KDE did not accept the shortcut"
+            if [ "${#good[@]}" -lt "${#GIVEN[@]}" ] && [ -z "$KEPT" ]; then
+                for i in "${GIVEN[@]}"; do
+                    case " ${good[*]} " in *" $i "*) ;; *) TAKEN+=("KDE did not accept ${KEY_NAMES[$i]} as a shortcut. Run this script again after a new login.") ;; esac
+                done
+                GIVEN=("${good[@]}")
+                write_shortcut_file
+            fi
+        elif own_entry_differs; then
+            kwriteconfig6 --file kglobalshortcutsrc --group services --group "$SHORTCUT" --key _launch "$(given_texts $'\t')"
+        fi
+    fi
+    if [ -n "$KEPT" ]; then take_back_hotkeys; GIVEN=(); fi
+    fcitx_hotkeys
+}
+
+# Does the settings file of Fcitx5 give it one of our combinations?
+fcitx_has_hotkeys() {
+    [ -e "$CFG/fcitx5/config" ] && ini_values "$CFG/fcitx5/config" |
+        grep -qiE $'\tHotkey/(TriggerKeys|EnumerateForwardKeys)\t[0-9]+=(Control\\+Shift(_[LR])?|Shift\\+Control(_[LR])?|Super\\+space)$'
 }
 
 selected_entry() { setting kwinrc Wayland InputMethod; }
@@ -330,11 +694,14 @@ finish() {
     local status=$?
     trap - EXIT
     trap '' HUP INT TERM PIPE       # a second Ctrl+C must not stop this part
+    # The hotkeys must have one owner. Fcitx5 still has its own when the run ended before its new settings were written.
+    if "$REGISTERED" && [ "$status" -ne 0 ] && fcitx_has_hotkeys; then take_back_hotkeys || true; fi
     if [ "$status" -ne 0 ] && [ -n "${ENTRY:-}" ]; then
         select_entry "$ENTRY" || true
         start_service
         printf '\nError: the script stopped before the end. Fcitx5 is selected as the input method; run the script again.\n' >&2 || true
         ! "$LOAD_PUNTO" || printf 'If the icon of Punto is not in the tray then, start Punto from the application menu.\n' >&2 || true
+        tidy_backup
         [ ! -d "$BACKUP" ] || printf 'Previous files are saved in: %s\n' "$BACKUP" >&2 || true
     fi
     rm -rf "$STAGE"
@@ -532,7 +899,8 @@ fcitx() {
   busctl --user --auto-start=no --json=short call org.fcitx.Fcitx5 /controller \
     org.fcitx.Fcitx.Controller1 "$1" 2>/dev/null
 }
-current() { fcitx CurrentInputMethod | sed -n 's/^{"type":"s","data":\["\(.*\)"\]}$/\1/p'; }
+# 1 is the first layout, 2 the second. CurrentInputMethod is not enough: without a text field it can stay the same.
+state() { fcitx State | sed -n 's/^{"type":"i","data":\[\([12]\)\]}$/\1/p'; }
 label() {
   fcitx AvailableInputMethods | grep -o "\[\"$1\",\"[^\"]*\"" | head -n 1 |
     sed 's/^\["[^"]*","//; s/"$//'
@@ -542,17 +910,20 @@ show() {
     org.kde.osdService kbdLayoutChanged s "$1" >/dev/null 2>&1
 }
 
-last="$(current)"
-# The Fcitx5 tray icon emits NewIcon on every layout switch.
+last="$(state)"
+# The Fcitx5 tray icon emits NewIcon on a layout switch in a text field; the hotkeys call Toggle.
 dbus-monitor --session \
-  "type='signal',interface='org.kde.StatusNotifierItem',member='NewIcon'" 2>/dev/null |
+  "type='signal',interface='org.kde.StatusNotifierItem',member='NewIcon'" \
+  "type='method_call',interface='org.fcitx.Fcitx.Controller1',member='Toggle'" 2>/dev/null |
 while read -r line; do
-  case "$line" in *member=NewIcon*) ;; *) continue ;; esac
-  im="$(current)"
-  [ -n "$im" ] || continue                      # no focused input field
-  if [ -z "$last" ]; then last="$im"; continue; fi
-  [ "$im" != "$last" ] || continue              # icon changed, layout did not
-  last="$im"
+  case "$line" in *member=NewIcon*|*member=Toggle*) ;; *) continue ;; esac
+  now="$(state)"
+  [ -n "$now" ] || continue                     # Fcitx5 does not run
+  if [ -z "$last" ]; then last="$now"; continue; fi
+  [ "$now" != "$last" ] || continue             # icon changed, layout did not
+  last="$now"
+  im=keyboard-us
+  [ "$now" = 1 ] || im=keyboard-ru
   name="$(label "$im")"
   show "${name:-$im}"
 done
@@ -581,7 +952,8 @@ EOF
 anything_differs() {
     local i
 #{kde
-    ! is_fcitx_entry "$(selected_entry)" || layout_differs || shortcuts_differ || service_differs || extra_differs && return 0
+    ! is_fcitx_entry "$(selected_entry)" || layout_differs || left_files_differ || shortcuts_differ || hotkeys_differ || service_differs || extra_differs &&
+        return 0
 #}kde
     for i in "${!FILES[@]}"; do
         ! file_differs "$i" || return 0
@@ -590,16 +962,54 @@ anything_differs() {
 }
 
 #{kde
+# Whether the right Ctrl and Shift switch too: a sentence when they do.
+right_keys_message() {
+    local option
+    case " ${GIVEN[*]} " in *" 0 "*) ;; *) return 0 ;; esac
+    option=$(right_key_option)
+    if in_plasma && ! kwin_runs; then
+        echo "In an X11 session the right Ctrl and Shift switch the layout too."
+    elif [ -n "$option" ]; then
+        echo "The right Ctrl and Shift switch the layout too: your keyboard option $option gives one of them another function, so it stays as it is."
+    elif "$LEFT_REFUSED"; then
+        echo "The right Ctrl and Shift switch the layout too: KWin could not use the keyboard option for the left keys, so it was removed again."
+    elif ! kwin_runs; then
+        :
+    elif folder_is_new; then
+        echo "Until the next login the right Ctrl and Shift switch the layout too; after it only the left ones."
+    elif keyboard_log_says "$LEFT_OPTION"; then
+        echo "The right Ctrl and Shift switch the layout too: KWin ignores the keyboard option for the left keys."
+    fi
+}
+
+hyprland_message() {
+    [ -e "$CFG/systemd/user/hyprland-session.target.d/fcitx5-setup.conf" ] || [ -e "$CFG/systemd/user/fcitx5-setup-hyprland.path" ] || return 0
+    echo "You also ran the setup script for Hyprland: both write the same hotkeys of Fcitx5, and the last run wins. For Hyprland run that one again."
+}
+
 final_message() {
+    local i names=()
     echo
+    for i in "${GIVEN[@]}"; do names+=("${KEY_NAMES[$i]}"); done
     if fcitx_runs_under_kwin || { fcitx_runs && ! kwin_runs; }; then
         echo "$1 Fcitx5 is running."
-        echo "Check: click into a text field (for example in Kate) and press $HOTKEY_NAMES. The layout and"
-        echo "the flag in the tray change, and the layout name appears in the screen centre."
+        if [ -n "$KEPT" ]; then
+            echo "Press ${KEY_NAMES[0]} or ${KEY_NAMES[1]} in a text field, for example in Kate, to switch the layout."
+        else
+            echo "Press ${names[0]}${names[1]:+ or ${names[1]}} to switch the layout. The keys work everywhere in the Plasma session, also on the desktop."
+        fi
+        echo "The flag in the tray changes, and the layout name appears in the screen centre."
         echo "Programs that were already open may need a restart."
     else
         echo "$1 Now log out and log in again: Fcitx5 starts with the Plasma session."
     fi
+    if [ -n "$KEPT" ]; then
+        warn "the hotkeys work in text fields only, as hotkeys of Fcitx5: $KEPT."
+    fi
+    for i in "${!TAKEN[@]}"; do echo "${TAKEN[$i]}"; done
+    right_keys_message
+    hyprland_message
+    tidy_backup
     if [ -d "$BACKUP" ]; then echo "Previous files are saved in: $BACKUP"; fi
     echo "Punto itself is a separate package: $DOWNLOADS"
     if [ ! -e "$PUNTO_ADDON" ]; then
@@ -623,6 +1033,8 @@ main() {
     POPUP=$HOME/.local/bin/fcitx5-layout-osd
     UNIT=$CFG/systemd/user/fcitx5-layout-osd.service
     WANTS=$CFG/systemd/user/graphical-session.target.wants/fcitx5-layout-osd.service
+    SHORTCUT_FILE=$DATA/kglobalaccel/$SHORTCUT
+    XKB=$CFG/xkb
 
     step "Installing packages: ${PACKAGES[*]}"
     install_packages
@@ -640,6 +1052,7 @@ main() {
     trap 'exit 141' PIPE    # the reader of the output ended
 
     step "Comparing the settings"
+    plan_hotkeys
     collect_files
     ! punto_unknown || LOAD_PUNTO=true
     if ! anything_differs; then
@@ -648,6 +1061,7 @@ main() {
             reload_fcitx
             start_punto
         fi
+        check_left_keys
         final_message "Everything is set up already, no setting was changed."
         return
     fi
@@ -656,8 +1070,13 @@ main() {
     stop_fcitx
 
     step "Writing the settings"
+    backup "$CFG/kglobalshortcutsrc"    # once, here: several steps change it, and the first one may create it
     clear_shortcuts     # before the layouts: KWin forgets the shortcut of a layout together with the layout
+    write_left_files    # before the option that needs them
     write_layout
+    set_hotkeys         # the settings of Fcitx5 follow at once, so that the keys never have two owners
+    FILES=()
+    collect_files
     write_files
     enable_service
     extra_setup
@@ -669,6 +1088,7 @@ main() {
     refresh_icons
     start_fcitx
     if "$LOAD_PUNTO"; then start_punto; fi
+    check_left_keys
     final_message "Done."
 }
 #}kde

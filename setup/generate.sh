@@ -9,8 +9,9 @@
 # The script <distro> for KDE is made of common.sh and <distro>.sh, the script <distro>-hyprland of common.sh, <distro>.sh, hyprland.sh
 # and <distro>-hyprland.sh. The opening comments of the sources come first, the last source first; then their code in this order, so a
 # later source may replace a function; then the call of main.
-# Parts between marker lines go only into some scripts: "#{kde" and "#}kde" into those for KDE, "#{target" and "#}target" into those
-# for Hyprland that start Fcitx5 with the systemd target of Hyprland, "#{path" and "#}path" into those that use a path unit of systemd.
+# Parts between marker lines go only into some scripts: "#{kde" and "#}kde" into those for KDE, "#{hyprland" and "#}hyprland" into those
+# for Hyprland, "#{target" and "#}target" into those for Hyprland that start Fcitx5 with the systemd target of Hyprland, "#{path" and
+# "#}path" into those that use a path unit of systemd.
 set -euo pipefail
 export LC_ALL=C
 
@@ -18,14 +19,14 @@ cd "$(dirname "$0")"
 
 parts() { # name: the kinds of marked parts that this script has
     case $1 in
-        arch-hyprland | manjaro-hyprland | opensuse-hyprland) echo target ;;
-        *-hyprland) echo path ;;
+        arch-hyprland | manjaro-hyprland | opensuse-hyprland) echo hyprland target ;;
+        *-hyprland) echo hyprland path ;;
         *) echo kde ;;
     esac
 }
 source_part() { # name, source: the source as this script gets it
-    awk -v part="$(parts "$1")" '
-        /^#\{[a-z]+$/ { skip = substr($0, 3) != part; next }
+    awk -v parts=" $(parts "$1") " '
+        /^#\{[a-z]+$/ { skip = !index(parts, " " substr($0, 3) " "); next }
         /^#\}[a-z]+$/ { skip = 0; next }
         !skip' "src/$2.sh"
 }

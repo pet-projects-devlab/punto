@@ -2,7 +2,7 @@
 # Setup scripts match their sources: the committed scripts equal the generated ones, and the check names a script
 # that differs, that is missing, or that has no source.
 # Hyprland script has no KDE parts: the generator leaves them out of it, no script holds a marker line, and a Hyprland script
-# has only the way to start that its distribution uses.
+# has only the way to start that its distribution uses. A part marked "hyprland" is in every Hyprland script and in no KDE script.
 set -euo pipefail
 
 setup=$(cd "$(dirname "$0")/.." && pwd)
@@ -48,6 +48,15 @@ refused "${names[@]}"
 fresh_copy
 touch "$copy/setup/fcitx5-setup-other.sh"
 refused fcitx5-setup-other.sh
+
+fresh_copy
+printf '#{hyprland\nonly_hyprland=yes\n#}hyprland\n' >>"$copy/setup/src/common.sh"
+bash "$copy/setup/generate.sh"
+for script in "${names[@]}"; do
+    count=$(grep -cx 'only_hyprland=yes' "$copy/setup/$script" || true)
+    case $script in *-hyprland.sh) want=1 ;; *) want=0 ;; esac
+    [[ $count -eq $want ]] || problem "the part for Hyprland is $count times in $script"
+done
 
 # With names only those scripts are written.
 fresh_copy
