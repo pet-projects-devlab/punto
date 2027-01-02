@@ -127,7 +127,10 @@ bash $script"
     nosession)
         on_vm "cat >$script" <"${1:-$local_script}"
         # The user manager ends with the last session, so the session variables are really gone.
-        on_vm 'sudo systemctl stop display-manager; for _ in $(seq 40); do pgrep -u "$(id -u)" -x "plasmashell|kwin_wayland" >/dev/null || break; sleep 0.5; done
+        # Where Plasma runs as services of a user manager that stays, as on Fedora and openSUSE, they are stopped too.
+        on_vm 'export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo systemctl stop display-manager; sleep 3
+systemctl --user stop graphical-session.target plasma-plasmashell.service plasma-kwin_wayland.service 2>/dev/null
+for _ in $(seq 40); do pgrep -u "$(id -u)" -x "plasmashell|kwin_wayland" >/dev/null || break; sleep 0.5; done
 pgrep -u "$(id -u)" -ax "plasmashell|kwin_wayland|fcitx5" && { echo "the session did not end" >&2; exit 1; }
 env -u DISPLAY -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE bash '"$script"'; result=$?
 sudo systemctl start display-manager
