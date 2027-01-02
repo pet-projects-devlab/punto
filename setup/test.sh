@@ -218,10 +218,12 @@ selected_after() { [[ $(im) == /usr/share/applications/org.fcitx.Fcitx5.desktop 
 #             file is lost)
 #   owners    the keys that the shortcut service knows: "code<TAB>action<TAB>its name<TAB>component<TAB>its name"
 #   service   how it treats a new shortcut: works, refuses (the answer has no key), ignores (the answer looks right) or mute (no answer at all)
-#   interrupt-keys  the script gets a signal right after the registration
+#   interrupt-keys  the script gets a signal right after the registration, or after the first call of the method that the file names
+#   stubborn  a component that keeps its keys whatever is asked
 #   plasmashell     the shell runs; without kwin it is an X11 session
 #   kwin-age  seconds since the start of KWin
 #   journal, localectl, environment  what journalctl, localectl and "systemctl show-environment" print
+#   journal-time    the time of the lines in journal; without it they are new
 #   interrupt the script gets a signal when it clears the entry
 #   lost      the notifications of kwriteconfig6 get lost, as they sometimes do on a busy system: KWin hears only "busctl emit"
 #   slow      so many questions about addons a new Fcitx5 leaves unanswered: its process is there before its D-Bus name
@@ -232,7 +234,9 @@ make_session_stubs() {
     stub /opt/session/ps 'case "$*" in *ppid=*) echo 1 ;; *etimes=*) cat /tmp/session/kwin-age ;; *) echo kwin_wayland ;; esac'
     stub /opt/session/pkill 'rm -f /tmp/session/fcitx5'
     stub /opt/session/systemctl 'case "$*" in *show-environment) cat /tmp/session/environment 2>/dev/null ;; esac; exit 0'
-    stub /opt/session/journalctl 'cat /tmp/session/journal 2>/dev/null'
+    stub /opt/session/journalctl 'for word; do case $word in @*) since=${word#@} ;; esac; done
+[ ! -e /tmp/session/journal-time ] || [ "$(cat /tmp/session/journal-time)" -ge "$since" ] || exit 0
+cat /tmp/session/journal 2>/dev/null'
     stub /opt/session/localectl 'printf "System Locale: LANG=C.UTF-8\n    VC Keymap: us\n   X11 Layout: us\n"; [ ! -e /tmp/session/localectl ] || echo "  X11 Options: $(cat /tmp/session/localectl)"'
     cat >/opt/session/accel <<'EOF'
 #!/bin/bash
@@ -240,11 +244,18 @@ make_session_stubs() {
 owners=/tmp/session/owners service=$(cat /tmp/session/service) method=$1
 [ "$service" != mute ] || exit 1
 without() { awk -F '\t' -v component="$1" -v action="$2" '$4 != component || (action != "" && $2 != action)' "$owners" >"$owners.new"; mv "$owners.new" "$owners"; }
+interrupt() { # method
+    [ -e /tmp/session/interrupt-keys ] && [ "$(cat /tmp/session/interrupt-keys)" = "$1" ] || return 0
+    rm /tmp/session/interrupt-keys; kill -TERM $PPID; sleep 0.2
+}
 case $method in
     globalShortcutsByKey)
         awk -F '\t' -v code="$4" '{ gsub(/"/, "\\\"") } $1 == code { printf "%s[\"%s\",\"%s\",\"%s\",\"%s\",\"default\",\"Default Context\",[%s],[0]]", comma, $2, $3, $4, $5, $1; comma = "," }
             BEGIN { printf "{\"type\":\"a(ssssssaiai)\",\"data\":[[" } END { print "]]}" }' "$owners" ;;
-    setForeignShortcutKeys) echo "accel $*" >>/tmp/session/log; without "$4" "$5" ;;
+    setForeignShortcutKeys)
+        echo "accel $*" >>/tmp/session/log
+        [ "$4" = "$(cat /tmp/session/stubborn 2>/dev/null)" ] || without "$4" "$5"
+        interrupt "$method" ;;
     unregister) echo "accel $*" >>/tmp/session/log; without "$3" "$4" ;;
     doRegister)
         echo "accel $*" >>/tmp/session/log
@@ -259,7 +270,7 @@ case $method in
             for ((; count > 0; count--)); do printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$action" "$name" "$component" "$name" >>"$owners"; shift 5; done
         fi
         [ "$service" = refuses ] && echo '{"type":"a(ai)","data":[[[[0,0,0,0]]]]}' || echo '{"type":"a(ai)","data":[[[[83886112,0,0,0]],[[268435488,0,0,0]]]]}'
-        if [ -e /tmp/session/interrupt-keys ]; then rm /tmp/session/interrupt-keys; kill -TERM $PPID; sleep 0.2; fi ;;
+        interrupt '' ;;
 esac
 EOF
     chmod 755 /opt/session/accel
@@ -764,7 +775,10 @@ part_hotkeys() {
     : >/tmp/session/owners; run "$session"; exits 0; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"
     printf '\n[services][%s]\n_launch=Ctrl+F5\n' "$SHORTCUT" >>"$home/.config/kglobalshortcutsrc"
     run "$quick"; exits 0; want grep -qxF '_launch=Ctrl+Shift\tMeta+Space' "$home/.config/kglobalshortcutsrc"
-    sed -i 's/^_launch=.*/_launch=Meta+Space\\tCtrl+Shift+/' "$home/.config/kglobalshortcutsrc"; changes_nothing "$quick"
+    sed -i 's/^_launch=.*/_launch=Meta+Space\\tCtrl+Shift/' "$home/.config/kglobalshortcutsrc"; changes_nothing "$quick"
+    # Plasma 6.3 and 6.6 cannot read this form after a login.
+    sed -i 's/^_launch=.*/_launch=Ctrl+Shift+\\tMeta+Space/' "$home/.config/kglobalshortcutsrc"
+    run "$quick"; exits 0; want grep -qxF '_launch=Ctrl+Shift\tMeta+Space' "$home/.config/kglobalshortcutsrc"; changes_nothing "$quick"
     rm -rf "$home"
     check "Global hotkeys are written"
 
@@ -821,7 +835,7 @@ part_taken() {
         old_home taken; new_session running
         printf '[kwin]\nOverview=Ctrl+Shift,Meta+W,%s\nCube=Meta+Space,none,Cube\n' "$overview" | put_file "$home/.config/kglobalshortcutsrc"
         owner 83886112 Overview "$overview" kwin KWin; owner 268435488 Cube Cube kwin KWin
-        run "$mode"; exits 0; hotkeys_of_fcitx; says "$overview"; says Cube; says "text fields only"; says_not everywhere
+        run "$mode"; exits 0; hotkeys_of_fcitx; says "$overview"; says Cube; says "text fields only"; says_not everywhere; says_not "Press Left"
         changes_nothing "$mode"; says "text fields only"; rm -rf "$home"
     done
     check "Both combinations taken"
@@ -838,6 +852,11 @@ part_taken() {
             changes_nothing "$mode"; rm -rf "$home"
         done
     done
+    # It keeps its key: ours must not have it too.
+    old_home own; new_session running; echo net.local.sh.desktop >/tmp/session/stubborn
+    printf '[Desktop Entry]\nName=My switch\nExec=fcitx5-remote -t\n' | put_file "$home/.local/share/applications/net.local.sh.desktop"
+    owner 268435488 _launch 'My switch' net.local.sh.desktop
+    run "$session"; exits 0; hotkeys_of_kde Ctrl+Shift 83886112; says "did not accept Super+Space"; says_not Replaced; rm -rf "$home"
     check "Own shortcut for the same switch is replaced"
 
 }
@@ -862,6 +881,16 @@ part_refused() {
     ready_home cut; new_session running; : >/tmp/session/owners; touch /tmp/session/interrupt-keys
     run "$session"; fails; want_not test -e /tmp/session/interrupt-keys; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"; selected_after "a signal"
     rm -rf "$home"
+    # The only hotkey was a shortcut of the user, and the signal comes right after it lost its keys.
+    ready_home cut; rm "$home/$SHORTCUT_FILE"; new_session running; echo setForeignShortcutKeys >/tmp/session/interrupt-keys
+    printf '[Desktop Entry]\nName=My switch\nExec=fcitx5-remote -t\n' | put_file "$home/.local/share/applications/net.local.sh.desktop"
+    owner 83886112 _launch 'My switch' net.local.sh.desktop
+    run "$session"; fails; want_not test -e /tmp/session/interrupt-keys; hotkeys_of_kde Ctrl+Shift,Meta+Space "$both"; selected_after "a signal"
+    rm -rf "$home"
+    # KDE does not confirm, and the signal comes while the shortcut is taken back.
+    ready_home cut; new_session running; : >/tmp/session/owners; echo ignores >/tmp/session/service; echo setForeignShortcutKeys >/tmp/session/interrupt-keys
+    run "$session"; fails; want_not test -e /tmp/session/interrupt-keys; hotkeys_of_fcitx; selected_after "a signal"
+    rm -rf "$home"
     check "Interrupted repeated run keeps the shortcut"
 
 }
@@ -871,6 +900,8 @@ part_left() {
     local list own
     new_home /home/tester/left; new_session running
     run "$session"; exits 0; says "Until the next login the right Ctrl and Shift"; changes_nothing "$session"; says "Until the next login"
+    # What KWin wrote before the login does not count after it.
+    echo 'kwin_xkbcommon: XKB: Unrecognized RMLVO option "punto:second_left" was ignored' >/tmp/session/journal; date +%s >/tmp/session/journal-time
     echo -5 >/tmp/session/kwin-age; changes_nothing "$session"; says_not "right Ctrl"
     # A change inside a folder that KWin knows acts at once.
     rm "$home/.config/xkb/symbols/punto"; run "$session"; exits 0; says_not "right Ctrl"; want test -s "$home/.config/xkb/symbols/punto"
@@ -890,6 +921,10 @@ part_left() {
             is "$(setting kxkbrc Layout Options)" compose:ralt; is "$(cat "$home/.config/xkb/rules/evdev" 2>/dev/null)" "$own"; want_not test -e "$home/.config/xkb/symbols"
         done
     done
+    # The failure shows only after a login, when nothing else has to change.
+    rm -rf "$home"; new_home /home/tester/left; new_session running; run "$session"; exits 0
+    echo -5 >/tmp/session/kwin-age; echo 'Could not create xkb keymap from configuration' >/tmp/session/journal
+    run "$session"; exits 0; says "it was removed again"; says_not "no setting was changed"; is "$(setting kxkbrc Layout Options)" ''
     check "Keyboard option is refused"
     rm -rf "$home"
 
@@ -906,6 +941,9 @@ part_left() {
         case $list in *punto*) is "$(grep -cE '<(RTSH|RCTL)>.*' /tmp/keymap)" "$(grep -cE '<(RTSH|RCTL)>' /tmp/keymap)"; is "$(grep -c VoidSymbol /tmp/keymap)" 2; want grep -q Multi_key /tmp/keymap ;;
             *) want_not grep -q VoidSymbol /tmp/keymap ;; esac
     done
+    # Lines of the user behind a block that lost its last line.
+    sed -i '/<<< fcitx5-setup/d' "$home/.config/xkb/rules/evdev"; echo '  my:other = +my(key)' >>"$home/.config/xkb/rules/evdev"
+    run "$quick"; exits 0; want grep -qxF '  my:other = +my(key)' "$home/.config/xkb/rules/evdev"; changes_nothing "$quick"
     check "Own keyboard rules stay"
     rm -rf "$home"
 
